@@ -1,0 +1,367 @@
+document.addEventListener("DOMContentLoaded", function () {
+    let selectedFiles = [];
+    const uploadControllers = new Map();
+    let activeUploads = 0;
+    let fileProgress = new Map();
+
+    const dropArea = document.getElementById("drop-area");
+    const fileInput = document.getElementById("file-input");
+    const uploadBtn = document.getElementById("upload-btn");
+    const cancelBtn = document.getElementById("cancel-btn");
+    const fileList = document.getElementById("file-list");
+    const progressBar = document.getElementById("progress-bar");
+    const progressContainer = document.getElementById("progress-container");
+    const uploadStatus = document.getElementById("upload-status");
+
+    progressContainer.style.display = "none";
+    cancelBtn.style.display = "none";
+
+    // Drag & Drop event handling
+    ["dragenter", "dragover"].forEach(event => {
+        dropArea.addEventListener(event, (e) => {
+            e.preventDefault();
+            dropArea.classList.add("highlight");
+        });
+    });
+
+    ["dragleave", "drop"].forEach(event => {
+        dropArea.addEventListener(event, (e) => {
+            e.preventDefault();
+            dropArea.classList.remove("highlight");
+        });
+    });
+
+    dropArea.addEventListener("drop", (e) => handleFiles(e.dataTransfer.files));
+    fileInput.addEventListener("change", () => handleFiles(fileInput.files));
+    dropArea.addEventListener("click", () => fileInput.click());
+
+    function handleFiles(files) {
+        for (let file of files) {
+            if (!selectedFiles.some(f => f.name === file.name)) {
+                selectedFiles.push(file);
+                fileProgress.set(file.name, 0);
+                let li = document.createElement("li");
+                li.className = "file-item";
+                li.style.marginBottom = "5px";
+                li.innerHTML = `
+                    <span style="flex-grow:1; text-align:left;">${file.name}</span>
+                    <button class="remove-btn danger" style="padding: 2px 8px; width: auto; font-size: 12px; margin-top:0;">X</button>
+                `;
+                fileList.appendChild(li);
+
+                li.querySelector(".remove-btn").addEventListener("click", (e) => {
+                    e.stopPropagation(); // Prevent triggering the file input click
+                    removeFile(file, li);
+                });
+            }
+        }
+        toggleUploadButton();
+    }
+
+    function removeFile(file, listItem) {
+        selectedFiles = selectedFiles.filter(f => f.name !== file.name);
+        fileProgress.delete(file.name);
+        listItem.remove();
+        if (uploadControllers.has(file.name)) {
+            uploadControllers.get(file.name).abort();
+            uploadControllers.delete(file.name);
+        }
+        if (selectedFiles.length === 0) cancelUpload();
+        updateTotalProgress();
+    }
+
+    function toggleUploadButton() {
+        uploadBtn.disabled = selectedFiles.length === 0;
+    }
+
+    uploadBtn.addEventListener("click", () => {
+        selectedFiles.length === 0 ? fileInput.click() : startUpload();
+    });
+
+    function startUpload() {
+        if (selectedFiles.length === 0) return;
+
+        progressContainer.style.display = "block";
+        progressBar.style.width = "0%";
+        uploadStatus.textContent = "Uploading...";
+        cancelBtn.style.display = "block";
+
+        activeUploads = selectedFiles.length;
+        selectedFiles.forEach(file => {
+            fileProgress.set(file.name, 0);
+            uploadFile(file);
+        });
+    }
+
+    function uploadFile(file) {
+        let formData = new FormData();
+        formData.append("file", file);
+
+        let xhr = new XMLHttpRequest();
+        uploadControllers.set(file.name, xhr);
+        xhr.open("POST", "/upload", true);
+
+        let lastLoaded = 0;
+        let lastTime = Date.now();
+        let lastSocketUpdate = 0;
+
+        xhr.upload.onprogress = function (event) {
+            if (event.lengthComputable) {
+                const now = Date.now();
+                const diffTime = now - lastTime;
+
+                // Calculate Speed every 500ms to avoid UI flicker
+                if (diffTime >= 500) {
+                    const diffLoaded = event.loaded - lastLoaded;
+                    const speedBytesPerMs = diffLoaded / diffTime;
+                    const speedBytesPerSec = speedBytesPerMs * 1000;
+                    
+                    const speedText = formatSpeed(speedBytesPerSec);
+                    const percent = (event.loaded / event.total) * 100;
+                    
+                    // Local UI Update
+                    uploadStatus.innerHTML = `Uploading <b>${file.name}</b><br><span style="color:#00f260;">${speedText}</span> - ${Math.round(percent)}%`;
+                    
+                    fileProgress.set(file.name, event.loaded / event.total);
+                    updateTotalProgress();
+
+                    // Socket Emit (Relay to partner)
+                    if (now - lastSocketUpdate > 500) {
+                        if (window.socket) {
+                            window.socket.emit('upload_progress', {
+                                filename: file.name,
+                                percent: Math.round(percent),
+                                speed: speedText
+                            });
+                        }
+                        lastSocketUpdate = now;
+                    }
+
+                    lastLoaded = event.loaded;
+                    lastTime = now;
+                }
+            }
+        };
+
+        xhr.onloadstart = function () {
+            progressContainer.style.display = "block";
+            uploadStatus.textContent = "Starting upload...";
+        };
+
+        xhr.onload = function () {
+            activeUploads--;
+            uploadControllers.delete(file.name);
+            // Ensure progress reflects completion even if total wasn't computable
+            fileProgress.set(file.name, 1);
+            updateTotalProgress();
+
+            if (xhr.status === 200) {
+                // Successfully uploaded this file
+                console.log(`Successfully uploaded ${file.name}`);
+                
+                // Final socket update
+                if (window.socket) {
+                    window.socket.emit('upload_progress', {
+                        filename: file.name,
+                        percent: 100,
+                        speed: "Completed"
+                    });
+                }
+
+                if (activeUploads === 0) {
+                    // All files in the batch are done
+                    uploadStatus.textContent = "Upload complete!";
+                    // --- REMOVED location.reload() ---
+                    // Let SocketIO event handle UI update in index.html
+                    // Optionally reset progress bar after a delay
+                    resetProgress();
+                    // Clear the selection after successful upload
+                    selectedFiles = [];
+                    fileList.innerHTML = ""; // Clear the upload list UI
+                    toggleUploadButton();
+                }
+            } else {
+                // Handle server-side upload failure for this file
+                uploadStatus.textContent = `Upload failed for ${file.name} (Status: ${xhr.status})`;
+                // Consider adding more specific error feedback if the server provides it
+                if (activeUploads === 0) {
+                    // Reset progress if this was the last file and it failed
+                    resetProgress();
+                }
+            }
+        };
+
+        xhr.onerror = function () {
+            // Handle network errors etc.
+            activeUploads--;
+            uploadControllers.delete(file.name);
+            updateTotalProgress(); // Update progress even on error
+            uploadStatus.textContent = `Upload error for ${file.name}!`;
+            console.error(`Upload error for ${file.name}`, xhr.statusText);
+             if (activeUploads === 0) {
+                 resetProgress();
+             }
+        };
+
+        xhr.send(formData);
+    }
+
+    function formatSpeed(bytesPerSec) {
+        if (bytesPerSec === 0) return "0 MB/s";
+        const units = ["B/s", "KB/s", "MB/s", "GB/s"];
+        const i = Math.floor(Math.log(bytesPerSec) / Math.log(1024));
+        return (bytesPerSec / Math.pow(1024, i)).toFixed(1) + " " + units[i];
+    }
+    
+    // --- Incoming Progress Handler (Receiver Side) ---
+    // Automatically attach if socket exists
+    if (window.socket) {
+        console.log("Setting up progress listeners...");
+        const incomingContainer = document.getElementById('incoming-container');
+        const incomingFilename = document.getElementById('incoming-filename');
+        const incomingSpeed = document.getElementById('incoming-speed');
+        const incomingCancelBtn = document.getElementById('incoming-cancel-btn');
+
+        window.socket.on('peer_upload_progress', (data) => {
+            console.log("Received peer progress:", data);
+            if (incomingContainer) {
+                if (data.speed === "Completed") {
+                    incomingContainer.style.display = 'none';
+                } else {
+                    incomingContainer.style.display = 'block';
+                    incomingFilename.textContent = data.filename;
+                    incomingSpeed.textContent = `${data.speed} (${data.percent}%)`;
+                }
+            }
+        });
+
+        window.socket.on('peer_upload_cancelled', () => {
+            if (incomingContainer) {
+                incomingContainer.style.display = 'none';
+            }
+        });
+
+        // Receiver clicks cancel
+        if (incomingCancelBtn) {
+            incomingCancelBtn.addEventListener('click', () => {
+                window.socket.emit('request_cancel_upload');
+                incomingContainer.style.display = 'none';
+            });
+        }
+        
+        // Sender hears that receiver cancelled
+        window.socket.on('stop_upload_command', () => {
+             cancelUpload(true); // true = forced by partner
+        });
+    }
+
+    function cancelUpload(forcedByPartner = false) {
+        if (uploadControllers.size === 0) return;
+
+        // Notify partner (only if WE initiated the cancel)
+        if (!forcedByPartner && window.socket) {
+            window.socket.emit('upload_cancelled');
+        }
+
+        uploadControllers.forEach((xhr, fileName) => {
+            if (xhr.readyState !== 4) {
+                xhr.abort();
+            }
+        });
+
+        uploadControllers.clear();
+        selectedFiles = [];
+        fileList.innerHTML = "";
+        activeUploads = 0;
+
+        resetProgress();
+        
+        if (forcedByPartner) {
+             uploadStatus.textContent = "Partner refused transfer.";
+        } else {
+             uploadStatus.textContent = "Upload cancelled!";
+        }
+        
+        // Clear status text after 3 seconds
+        setTimeout(() => {
+            if (uploadStatus.textContent.includes("cancelled") || uploadStatus.textContent.includes("refused")) {
+                uploadStatus.textContent = "";
+            }
+        }, 3000);
+
+        cancelBtn.style.display = "none";
+        toggleUploadButton();
+    }
+
+    cancelBtn.addEventListener("click", cancelUpload);
+
+    function updateTotalProgress() {
+        let totalProgress = 0;
+        if (selectedFiles.length > 0) {
+            fileProgress.forEach(progress => {
+                totalProgress += progress;
+            });
+
+            let percent = (totalProgress / selectedFiles.length) * 100;
+            progressBar.style.width = percent + "%";
+            updateProgressColor(percent);
+        }
+    }
+
+    function updateProgressColor(percent) {
+        let red = Math.max(255 - (percent * 2.55), 0);
+        let green = Math.min(percent * 2.55, 255);
+        let color = `rgb(${red}, ${green}, 0)`;
+        progressBar.style.backgroundColor = color;
+    }
+
+    function resetProgress() {
+        setTimeout(() => {
+            progressBar.style.width = "0%";
+            progressContainer.style.display = "none";
+            cancelBtn.style.display = "none";
+        }, 1000);
+    }
+
+    // Make deleteFile globally accessible
+    window.deleteFile = function (filename) {
+        if (!window.showConfirmModal) {
+            // Fallback if modal not ready
+            if (!confirm(`Delete "${filename}"?`)) return;
+            performDelete(filename);
+            return;
+        }
+
+        window.showConfirmModal(
+            "Delete File", 
+            `Are you sure you want to delete "${filename}"?`, 
+            () => performDelete(filename)
+        );
+    };
+
+    function performDelete(filename) {
+        fetch(`/delete/${filename}`, { method: "DELETE" })
+            .then(response => {
+                if (!response.ok) {
+                    return response.json().catch(() => {
+                        throw new Error(`Server error: ${response.status}`);
+                    }).then(errData => {
+                        throw new Error(errData.error || `Server error: ${response.status}`);
+                    });
+                }
+                return response.json();
+            })
+            .then(data => {
+                if (data.success) {
+                    console.log(`Successfully requested deletion of ${filename}`);
+                } else {
+                    console.error('Delete failed:', data.error);
+                    alert(`Failed to delete ${filename}: ${data.error}`);
+                }
+            })
+            .catch(error => {
+                console.error("Error during delete request:", error);
+                alert(`Error deleting file: ${error.message}`);
+            });
+    }
+});

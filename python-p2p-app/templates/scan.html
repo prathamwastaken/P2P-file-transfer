@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Glass P2P - Scan</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.4/socket.io.js"></script>
+</head>
+<body>
+
+<div class="container">
+    <h1>Glass P2P Transfer</h1>
+    <p style="opacity: 0.7;">High-Speed Local File Sharing</p>
+
+    <div class="scan-radar">
+        <div style="font-size: 2rem;">📡</div>
+    </div>
+
+    <div style="margin: 20px 0; padding: 15px; background: rgba(0,0,0,0.2); border-radius: 12px;">
+        <div style="font-size: 0.8rem; opacity: 0.6; text-transform: uppercase;">Your Device Address</div>
+        <div style="font-size: 1.5rem; font-family: monospace; font-weight: bold; color: #00c6ff;">
+            <%= client_ip %>
+        </div>
+    </div>
+
+    <h2>Nearby Devices</h2>
+    <div id="device-list" class="device-list">
+        <!-- Devices injected here -->
+        <div style="grid-column: 1/-1; opacity: 0.5; font-style: italic;">Scanning network...</div>
+    </div>
+
+    <div id="manual-connect" style="margin-top: 30px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,0.1);">
+        <p style="font-size: 0.9rem;">Don't see your peer?</p>
+        <button class="secondary" onclick="requestList()">Refresh List</button>
+    </div>
+</div>
+
+<!-- Custom Modal -->
+<div id="custom-modal" class="modal-overlay" style="display: none;">
+    <div class="modal">
+        <div class="modal-title" id="modal-title">Request</div>
+        <div class="modal-text" id="modal-text">...</div>
+        <div class="modal-actions">
+            <button id="modal-btn-no" class="secondary">Cancel</button>
+            <button id="modal-btn-yes">Accept</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const socket = io();
+    const myIp = "<%= client_ip %>";
+    const deviceListEl = document.getElementById('device-list');
+    
+    // Modal Elements
+    const modalEl = document.getElementById('custom-modal');
+    const modalTitle = document.getElementById('modal-title');
+    const modalText = document.getElementById('modal-text');
+    const btnYes = document.getElementById('modal-btn-yes');
+    const btnNo = document.getElementById('modal-btn-no');
+
+    function showModal(title, text, onYes, onNo) {
+        modalTitle.innerText = title;
+        modalText.innerText = text;
+        modalEl.style.display = 'flex';
+        
+        btnYes.onclick = () => {
+            modalEl.style.display = 'none';
+            if (onYes) onYes();
+        };
+        
+        if (onNo === 'alert') {
+            btnNo.style.display = 'none';
+            btnYes.innerText = 'OK';
+        } else {
+            btnNo.style.display = 'inline-block';
+            btnYes.innerText = 'Accept';
+            btnNo.onclick = () => {
+                modalEl.style.display = 'none';
+                if (onNo) onNo();
+            };
+        }
+    }
+
+    // 1. Join network
+    socket.on('connect', () => {
+        console.log("Connected to signal server");
+    });
+
+    // 2. Listen for device updates
+    socket.on('update_device_list', (devices) => {
+        renderDevices(devices);
+    });
+
+    function requestList() {
+        socket.emit('request_device_list');
+    }
+
+    function renderDevices(devices) {
+        deviceListEl.innerHTML = '';
+        
+        // Filter out self if possible, though server might do it
+        const others = devices.filter(d => d.ip !== myIp);
+
+        if (others.length === 0) {
+            deviceListEl.innerHTML = '<div style="grid-column: 1/-1; opacity: 0.5;">No other devices found yet.<br>Open this page on another device.</div>';
+            return;
+        }
+
+        others.forEach(device => {
+            const card = document.createElement('div');
+            card.className = 'device-card';
+            card.onclick = () => initiateConnection(device.sid);
+            
+            card.innerHTML = `
+                <div class="device-icon">💻</div>
+                <div style="font-weight: bold;">Device</div>
+                <div class="device-ip">${device.ip}</div>
+                <div style="font-size: 0.7rem; color: #00f260; margin-top: 5px;">${device.status}</div>
+            `;
+            deviceListEl.appendChild(card);
+        });
+    }
+
+    // 3. Connection Logic
+    function initiateConnection(targetSid) {
+        // Send request to server
+        socket.emit('request_connection', { target_sid: targetSid });
+        document.body.style.cursor = 'wait';
+    }
+
+    // 4. Handle Incoming Request (The other side)
+    socket.on('connection_requested', (data) => {
+        showModal(
+            "Connection Request",
+            `Accept connection from ${data.requester_ip}?`,
+            () => { // Yes
+                socket.emit('accept_connection', { requester_sid: data.requester_sid });
+            },
+            () => { // No
+                // socket.emit('reject_connection', ...);
+            }
+        );
+    });
+
+    // 5. Unified Redirect (Both sides)
+    socket.on('redirect_to_room', (data) => {
+        window.location.href = `/index?room=${data.room}`;
+    });
+
+    socket.on('connection_error', (data) => {
+        showModal("Error", data.message, null, 'alert');
+        document.body.style.cursor = 'default';
+    });
+</script>
+
+</body>
+</html>

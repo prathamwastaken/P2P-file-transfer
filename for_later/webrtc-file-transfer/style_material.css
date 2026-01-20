@@ -1,0 +1,204 @@
+@import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap');
+@import url('https://fonts.googleapis.com/icon?family=Material+Icons');
+
+:root {
+    --md-sys-color-primary: #6750A4;
+    --md-sys-color-on-primary: #FFFFFF;
+    --md-sys-color-primary-container: #EADDFF;
+    --md-sys-color-on-primary-container: #21005D;
+    --md-sys-color-secondary: #625B71;
+    --md-sys-color-background: #FFFBFE;
+    --md-sys-color-surface: #FFFBFE;
+    --md-sys-color-surface-variant: #E7E0EC;
+    --md-sys-color-on-surface: #1C1B1F;
+    --md-sys-color-outline: #79747E;
+    
+    --md-elevation-1: 0px 1px 2px rgba(0, 0, 0, 0.3), 0px 1px 3px 1px rgba(0, 0, 0, 0.15);
+    --md-elevation-2: 0px 1px 2px rgba(0, 0, 0, 0.3), 0px 2px 6px 2px rgba(0, 0, 0, 0.15);
+}
+
+body {
+    font-family: 'Roboto', sans-serif;
+    background-color: var(--md-sys-color-background);
+    color: var(--md-sys-color-on-surface);
+    margin: 0;
+    padding: 0;
+    display: flex;
+    justify-content: center;
+    min-height: 100vh;
+    align-items: center;
+}
+
+.container {
+    width: 100%;
+    max-width: 480px;
+    padding: 24px;
+    background-color: var(--md-sys-color-surface);
+    border-radius: 28px; /* Material 3 radius */
+    /* Use a simple shadow or none for "elevated" surface */
+    box-shadow: var(--md-elevation-1); 
+    text-align: center;
+    margin: 20px;
+}
+
+h1 {
+    font-size: 24px; /* Headline Small */
+    font-weight: 400;
+    color: var(--md-sys-color-on-surface);
+    margin-bottom: 32px;
+}
+
+/* Material 3 Filled Button */
+button {
+    background-color: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+    height: 40px;
+    padding: 0 24px;
+    border: none;
+    border-radius: 20px; /* Full pill shape */
+    font-family: 'Roboto', sans-serif;
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: 0.1px;
+    cursor: pointer;
+    transition: box-shadow 0.2s, background-color 0.2s;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+
+button:hover {
+    box-shadow: 0px 1px 2px rgba(0, 0, 0, 0.3), 0px 1px 3px 1px rgba(0, 0, 0, 0.15);
+    background-image: linear-gradient(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.08));
+}
+
+button:active {
+    background-image: linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12));
+}
+
+/* Outlined Text Field */
+input[type="text"] {
+    height: 56px;
+    border: 1px solid var(--md-sys-color-outline);
+    border-radius: 4px;
+    padding: 0 16px;
+    font-size: 16px;
+    background: transparent;
+    color: var(--md-sys-color-on-surface);
+    box-sizing: border-box;
+    width: 200px;
+    transition: border-color 0.2s;
+}
+
+input[type="text"]:focus {
+    border-color: var(--md-sys-color-primary);
+    border-width: 2px;
+    outline: none;
+}
+
+/* Cards / Surfaces */
+.file-drop-area {
+    background-color: var(--md-sys-color-surface-variant);
+    border: 2px dashed var(--md-sys-color-outline);
+    border-radius: 12px;
+    padding: 32px;
+    margin: 24px 0;
+    cursor: pointer;
+    transition: background-color 0.2s;
+}
+
+.file-drop-area:hover, .file-drop-area.drag-over {
+    background-color: #E6E1E5; /* Slightly darker variant */
+    border-color: var(--md-sys-color-primary);
+}
+
+.file-drop-area p {
+    color: var(--md-sys-color-on-surface);
+    margin-bottom: 16px;
+}
+
+/* Progress Indicator */
+.progress-container {
+    height: 4px;
+    background-color: var(--md-sys-color-surface-variant);
+    border-radius: 2px;
+    overflow: hidden;
+    margin-top: 16px;
+    display: none;
+}
+
+.progress-bar {
+    height: 100%;
+    background-color: var(--md-sys-color-primary);
+    width: 0%;
+    transition: width 0.2s linear;
+}
+
+#progress-title {
+    text-align: left;
+    font-size: 12px; /* Label Small */
+    font-weight: 500;
+    color: var(--md-sys-color-primary);
+    margin-bottom: 4px;
+}
+
+/* Status / Chips */
+#room-code {
+    background-color: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-weight: 500;
+    font-family: 'Roboto Mono', monospace;
+    display: inline-block;
+    margin-top: 8px;
+}
+
+#status-dot {
+    /* Using material icons or colors instead of raw divs could be better, but keeping simple */
+}
+
+/* Logs */
+.status-log-container {
+    width: 100%;
+    max-width: 480px;
+    margin-top: 24px;
+    display: none; /* Hidden by default in simple view, maybe toggle? */
+}
+
+.status-log {
+    background-color: #1C1B1F; /* Inverse Surface */
+    color: #C6C6C6; /* Inverse On Surface */
+    border-radius: 4px;
+    padding: 12px;
+    font-family: 'Roboto Mono', monospace;
+    font-size: 12px;
+    height: 120px;
+    overflow-y: auto;
+}
+
+/* List Items */
+.download-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--md-sys-color-surface-variant);
+}
+
+.download-link {
+    color: var(--md-sys-color-primary);
+    text-decoration: none;
+    font-weight: 500;
+    text-transform: uppercase;
+    font-size: 14px;
+}
+
+/* Fab-like Create Button */
+#create-room {
+    height: 56px;
+    border-radius: 16px;
+    font-size: 16px;
+    box-shadow: var(--md-elevation-2);
+}

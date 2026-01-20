@@ -1,0 +1,233 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap');
+
+* {
+    box-sizing: border-box;
+    user-select: none;
+}
+
+body {
+    font-family: 'Inter', sans-serif;
+    margin: 0;
+    padding: 0;
+    height: 100vh;
+    background: linear-gradient(135deg, #2d3436 0%, #000000 100%);
+    color: #fff;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Background orbs */
+body::before, body::after {
+    content: '';
+    position: fixed;
+    border-radius: 50%;
+    z-index: -1;
+    filter: blur(80px);
+}
+
+body::before {
+    width: 300px;
+    height: 300px;
+    background: rgba(108, 92, 231, 0.3);
+    top: -50px;
+    left: -50px;
+}
+
+body::after {
+    width: 250px;
+    height: 250px;
+    background: rgba(0, 206, 201, 0.2);
+    bottom: -50px;
+    right: -50px;
+}
+
+/* Title Bar */
+.title-bar {
+    height: 35px;
+    background: rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(10px);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 15px;
+    -webkit-app-region: drag; /* Allows dragging frameless window */
+}
+
+.title {
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.8;
+}
+
+.controls {
+    display: flex;
+    gap: 15px;
+    -webkit-app-region: no-drag;
+}
+
+.control-btn {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    cursor: pointer;
+    transition: transform 0.2s;
+}
+
+.control-btn:hover {
+    transform: scale(1.2);
+}
+
+.minimize { background: #fdcb6e; }
+.close { background: #ff7675; }
+
+/* Main Container */
+.container {
+    flex: 1;
+    padding: 30px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background: rgba(255, 255, 255, 0.03);
+    backdrop-filter: blur(20px);
+    margin: 15px;
+    border-radius: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    overflow-y: auto;
+}
+
+h1 {
+    font-size: 24px;
+    margin-bottom: 25px;
+    font-weight: 300;
+    letter-spacing: -1px;
+}
+
+/* Device List */
+.device-discovery {
+    width: 100%;
+    margin-bottom: 25px;
+}
+
+.section-title {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    opacity: 0.6;
+    margin-bottom: 15px;
+    text-align: left;
+}
+
+.device-list {
+    display: flex;
+    gap: 15px;
+    overflow-x: auto;
+    padding-bottom: 10px;
+}
+
+.device-card {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 15px;
+    border-radius: 15px;
+    min-width: 120px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.3s;
+}
+
+.device-card:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.3);
+    transform: translateY(-5px);
+}
+
+.device-card.active {
+    background: linear-gradient(135deg, #6c5ce7, #a29bfe);
+    border-color: #fff;
+    box-shadow: 0 0 15px rgba(108, 92, 231, 0.5);
+    transform: scale(1.05);
+}
+
+.device-card.active .device-name,
+.device-card.active .device-icon {
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.3);
+}
+
+.device-icon {
+    font-size: 24px;
+    margin-bottom: 8px;
+}
+
+.device-name {
+    font-size: 13px;
+    font-weight: 500;
+}
+
+/* Drop Area */
+.file-drop-area {
+    width: 100%;
+    border: 2px dashed rgba(255, 255, 255, 0.2);
+    border-radius: 20px;
+    padding: 40px;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.02);
+    transition: all 0.3s;
+    cursor: pointer;
+}
+
+.file-drop-area.drag-over {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: #fff;
+}
+
+.drop-icon {
+    font-size: 40px;
+    margin-bottom: 15px;
+    opacity: 0.8;
+}
+
+/* Logs */
+.status-log-container {
+    height: 120px;
+    padding: 15px;
+    background: rgba(0,0,0,0.3);
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.log-header {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    opacity: 0.6;
+    margin-bottom: 5px;
+}
+
+#clear-logs {
+    background: transparent;
+    border: none;
+    color: #fff;
+    cursor: pointer;
+    text-decoration: underline;
+}
+
+.status-log {
+    font-family: 'Consolas', monospace;
+    font-size: 11px;
+    color: #a29bfe;
+    height: 80px;
+    overflow-y: auto;
+}
+
+/* Scrollbars */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.2);
+    border-radius: 10px;
+}
