@@ -6,14 +6,24 @@
     <title>Glass P2P - Scan</title>
     <link rel="stylesheet" href="/static/style.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.4/socket.io.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 <body>
 
 <div class="container">
+    <div style="position: absolute; top: 20px; left: 20px;">
+        <a href="/" style="text-decoration: none; color: rgba(255,255,255,0.6); font-size: 1.5rem;">←</a>
+    </div>
     <h1>Glass P2P Transfer</h1>
     <p style="opacity: 0.7;">High-Speed Local File Sharing</p>
 
-    <div class="scan-radar">
+    <!-- QR Code (Host Only) -->
+    <div id="host-qr-container" style="display: none; margin: 20px auto;">
+        <div id="qrcode" style="padding: 10px; background: white; border-radius: 10px; display: inline-block;"></div>
+        <p style="font-size: 0.8rem; margin-top: 10px; opacity: 0.8;">Scan to Join</p>
+    </div>
+
+    <div class="scan-radar" id="radar-anim">
         <div style="font-size: 2rem;">📡</div>
     </div>
 
@@ -51,7 +61,26 @@
 <script>
     const socket = io();
     const myIp = "<%= client_ip %>";
+    const serverIp = "<%= server_ip %>";
     const deviceListEl = document.getElementById('device-list');
+    
+    // Check if Host (localhost/127.0.0.1)
+    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+        document.getElementById('host-qr-container').style.display = 'block';
+        document.getElementById('radar-anim').style.display = 'none'; // Hide radar on host to save space
+        
+        // Generate QR for the Network IP
+        const networkUrl = `${window.location.protocol}//${serverIp}:${window.location.port}`;
+        
+        new QRCode(document.getElementById("qrcode"), {
+            text: networkUrl,
+            width: 128,
+            height: 128,
+            colorDark : "#000000",
+            colorLight : "#ffffff",
+            correctLevel : QRCode.CorrectLevel.H
+        });
+    }
     
     // Modal Elements
     const modalEl = document.getElementById('custom-modal');

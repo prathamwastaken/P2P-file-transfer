@@ -236,8 +236,11 @@ document.addEventListener("DOMContentLoaded", function () {
         });
 
         window.socket.on('peer_upload_cancelled', () => {
+            console.log("Peer cancelled upload");
             if (incomingContainer) {
                 incomingContainer.style.display = 'none';
+                incomingFilename.textContent = "";
+                incomingSpeed.textContent = "";
             }
         });
 

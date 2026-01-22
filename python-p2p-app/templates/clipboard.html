@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Glass Clipboard</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.4/socket.io.js"></script>
+</head>
+<body>
+
+<div class="container">
+    <div style="position: absolute; top: 20px; left: 20px;">
+        <a href="/" style="text-decoration: none; color: rgba(255,255,255,0.6); font-size: 1.5rem;">←</a>
+    </div>
+    
+    <h1>Clipboard Sync</h1>
+    <p style="opacity: 0.7;">Type or Paste to sync instantly</p>
+
+    <div class="clipboard-box">
+        <textarea id="clipboard-text" placeholder="Type here to sync..."></textarea>
+        <div class="clipboard-actions">
+            <button id="btn-save">Save to History</button>
+            <div id="status-msg" style="margin-left: 10px; font-size: 0.8rem; opacity: 0; transition: opacity 0.3s;">Synced!</div>
+        </div>
+    </div>
+
+    <!-- History Section -->
+    <div class="clip-history" id="history-container">
+        <!-- Clips injected here -->
+    </div>
+</div>
+
+<script>
+    const socket = io();
+    const txtArea = document.getElementById('clipboard-text');
+    const statusMsg = document.getElementById('status-msg');
+    const btnSave = document.getElementById('btn-save');
+    const historyContainer = document.getElementById('history-container');
+    
+    let typingTimer;
+    
+    function generateName() {
+        const adjs = ["Neon", "Cyber", "Swift", "Silent", "Glass", "Iron", "Solar", "Lunar"];
+        const nouns = ["Panda", "Eagle", "Ghost", "Fox", "Wolf", "Tiger", "Orbit", "Ray"];
+        const adj = adjs[Math.floor(Math.random() * adjs.length)];
+        const noun = nouns[Math.floor(Math.random() * nouns.length)];
+        const num = Math.floor(Math.random() * 99) + 1;
+        return `${adj}${noun}#${num}`;
+    }
+    
+    // Identity
+    let myName = localStorage.getItem('glass_username');
+    if (!myName) {
+        myName = generateName();
+        localStorage.setItem('glass_username', myName);
+    }
+
+    // 0. Init
+    socket.on('connect', () => {
+        socket.emit('request_history');
+    });
+
+    // 1. Send Updates (Live Sync)
+    let lastTypedTime = 0;
+    txtArea.addEventListener('input', () => {
+        lastTypedTime = Date.now();
+        clearTimeout(typingTimer);
+        typingTimer = setTimeout(() => {
+            const text = txtArea.value;
+            const currentName = localStorage.getItem('glass_username') || myName;
+            socket.emit('clipboard_update', { text: text, sender: currentName });
+            showStatus("Syncing...");
+        }, 500);
+    });
+
+    // 2. Receive Updates
+    socket.on('clipboard_sync', (data) => {
+        // Only update if I haven't typed in the last 1 second
+        if (Date.now() - lastTypedTime > 1000) {
+            txtArea.value = data.text;
+            showStatus(`From ${data.sender || 'Peer'}`);
+        }
+    });
+
+    // ...
+
+    // 3. Save to History
+    btnSave.addEventListener('click', () => {
+        const text = txtArea.value;
+        if (!text.trim()) return;
+        const currentName = localStorage.getItem('glass_username') || myName;
+        socket.emit('save_clip', { text: text, sender: currentName });
+        txtArea.value = ''; 
+        showStatus("Saved!");
+    });
+
+    // 4. Handle History Updates
+    socket.on('history_update', (history) => {
+        renderHistory(history);
+    });
+
+    function renderHistory(history) {
+        historyContainer.innerHTML = '';
+        history.forEach(clip => {
+            const el = document.createElement('div');
+            el.className = 'clip-item';
+            el.innerHTML = `
+                <div class="clip-content" onclick="this.classList.toggle('expanded')">${escapeHtml(clip.text)}</div>
+                <button class="secondary" style="padding: 5px 10px; font-size: 0.8rem;" onclick="copyText('${escapeHtml(clip.text).replace(/'/g, "\\'")}')">Copy</button>
+            `;
+            historyContainer.appendChild(el);
+        });
+    }
+
+    function copyText(text) {
+        // Decode simple entities if needed, but for now raw text
+        // Actually, passing complex text in onclick string is risky.
+        // Better to use a data attribute or event listener.
+        navigator.clipboard.writeText(text).then(() => {
+            showStatus("Copied to Device!");
+        }).catch(() => showStatus("Copy failed"));
+    }
+    
+    // Fix for the risky onclick above:
+    // We'll reimplement render to attach listeners cleanly
+    function renderHistoryClean(history) {
+        historyContainer.innerHTML = '';
+        history.forEach(clip => {
+            const el = document.createElement('div');
+            el.className = 'clip-item';
+            
+            const content = document.createElement('div');
+            content.className = 'clip-content';
+            
+            // Add Sender Label
+            const senderSpan = document.createElement('span');
+            senderSpan.style.color = '#00c6ff';
+            senderSpan.style.fontSize = '0.75rem';
+            senderSpan.style.marginRight = '8px';
+            senderSpan.style.fontWeight = 'bold';
+            senderSpan.textContent = (clip.sender || 'Anon') + ':';
+            
+            const textNode = document.createTextNode(clip.text);
+            
+            content.appendChild(senderSpan);
+            content.appendChild(textNode);
+            content.onclick = () => content.classList.toggle('expanded');
+            
+            const btn = document.createElement('button');
+            btn.className = 'secondary';
+            btn.style.padding = '5px 10px';
+            btn.style.fontSize = '0.8rem';
+            btn.textContent = 'Copy';
+            btn.onclick = () => {
+                const text = clip.text;
+                // Try Modern API
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(text)
+                        .then(() => showStatus("Copied!"))
+                        .catch(() => fallbackCopy(text));
+                } else {
+                    fallbackCopy(text);
+                }
+            };
+            
+            el.appendChild(content);
+            el.appendChild(btn);
+            historyContainer.appendChild(el);
+        });
+    }
+    
+    function fallbackCopy(text) {
+        const textArea = document.createElement("textarea");
+        textArea.value = text;
+        
+        // Ensure it's not visible but part of DOM
+        textArea.style.position = "fixed";
+        textArea.style.left = "-9999px";
+        textArea.style.top = "0";
+        document.body.appendChild(textArea);
+        
+        textArea.focus();
+        textArea.select();
+        
+        try {
+            const successful = document.execCommand('copy');
+            if (successful) showStatus("Copied (Legacy)!");
+            else showStatus("Copy Failed");
+        } catch (err) {
+            showStatus("Error");
+        }
+        
+        document.body.removeChild(textArea);
+    }
+    
+    // Overwrite the dirty render function
+    renderHistory = renderHistoryClean;
+
+    function showStatus(msg) {
+        statusMsg.textContent = msg;
+        statusMsg.style.opacity = 1;
+        setTimeout(() => {
+            statusMsg.style.opacity = 0;
+        }, 2000);
+    }
+    
+    function escapeHtml(text) {
+        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+    }
+</script>
+
+</body>
+</html>

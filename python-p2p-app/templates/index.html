@@ -140,7 +140,7 @@
             socket.emit('join_transfer_room', { room: roomId });
         } else {
             showModal("Error", "No room specified.", () => {
-                window.location.href = '/';
+                window.location.href = '/p2p';
             });
         }
     });
@@ -158,9 +158,16 @@
         showReconnectOverlay();
     });
     
+    // Force hide incoming UI if peer cancels (Redundant safety check)
+    socket.on('peer_upload_cancelled', () => {
+        const incContainer = document.getElementById('incoming-container');
+        if (incContainer) incContainer.style.display = 'none';
+    });
+    
     socket.on('session_ended', () => {
+        downloadList.innerHTML = ''; // Clear ghost files
         showModal("Session Ended", "The partner has disconnected.", () => {
-            window.location.href = '/';
+            window.location.href = '/p2p';
         });
     });
     
@@ -174,7 +181,7 @@
             countdownEl.innerText = timeLeft;
             if (timeLeft <= 0) {
                 clearInterval(reconnectTimer);
-                window.location.href = '/';
+                window.location.href = '/p2p';
             }
         }, 1000);
     }
@@ -207,8 +214,9 @@
 
     // --- Actions ---
     disconnectBtn.addEventListener('click', () => {
+        downloadList.innerHTML = ''; // Clear ghost files locally
         socket.emit('disconnect_peer');
-        window.location.href = '/';
+        window.location.href = '/p2p';
     });
 
     // We assume deleteFile is globally available or defined in script.js, 

@@ -6,42 +6,33 @@ const path = require('path');
 const fs = require('fs');
 const ip = require('ip');
 const os = require('os');
+const { exec } = require('child_process');
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-const UPLOAD_FOLDER = path.join(__dirname, 'uploads');
-const ALLOWED_EXTENSIONS = new Set(["txt", "pdf", "png", "jpg", "jpeg", "gif", "mp4", "zip", "rar", "exe", "iso"]); // Added more for utility
+const UPLOAD_FOLDER = path.join(process.cwd(), 'uploads');
+const PUBLIC_UPLOAD_FOLDER = path.join(UPLOAD_FOLDER, 'public');
+const ALLOWED_EXTENSIONS = new Set(["txt", "pdf", "png", "jpg", "jpeg", "gif", "mp4", "zip", "rar", "exe", "iso"]);
 
-// Ensure upload folder exists
-if (!fs.existsSync(UPLOAD_FOLDER)){
-    fs.mkdirSync(UPLOAD_FOLDER);
-}
+// Ensure upload folders exist
+if (!fs.existsSync(UPLOAD_FOLDER)) fs.mkdirSync(UPLOAD_FOLDER);
+if (!fs.existsSync(PUBLIC_UPLOAD_FOLDER)) fs.mkdirSync(PUBLIC_UPLOAD_FOLDER);
 
-// --- Multer Configuration (Uploads) ---
+// --- Multer Configuration (Private P2P) ---
 const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        cb(null, UPLOAD_FOLDER);
-    },
-    filename: (req, file, cb) => {
-        // Handle unique filenames if exists
-        let originalName = file.originalname;
-        let filePath = path.join(UPLOAD_FOLDER, originalName);
-        let name = path.parse(originalName).name;
-        let ext = path.parse(originalName).ext;
-        let counter = 1;
-
-        while (fs.existsSync(filePath)) {
-            let newName = `${name}_${counter}${ext}`;
-            filePath = path.join(UPLOAD_FOLDER, newName);
-            originalName = newName;
-            counter++;
-        }
-        cb(null, originalName);
-    }
+    destination: (req, file, cb) => cb(null, UPLOAD_FOLDER),
+    filename: (req, file, cb) => cb(null, file.originalname)
 });
 const upload = multer({ storage: storage });
+
+// --- Multer Configuration (Public Share) ---
+const publicStorage = multer.diskStorage({
+    destination: (req, file, cb) => cb(null, PUBLIC_UPLOAD_FOLDER),
+    filename: (req, file, cb) => cb(null, file.originalname)
+});
+const publicUpload = multer({ storage: publicStorage });
 
 // --- View Engine Setup ---
 app.set('view engine', 'html');
@@ -51,6 +42,7 @@ app.use('/static', express.static(path.join(__dirname, 'static')));
 
 // --- State ---
 let connectedClients = {}; // { sid: { ip: "...", status: "available"|"paired", paired_with: "..." } }
+let clipboardHistory = []; // Clipboard history buffer
 
 function getClientList() {
     return Object.keys(connectedClients).map(sid => ({
@@ -62,10 +54,75 @@ function getClientList() {
 
 // --- Routes ---
 
+app.get('/public', (req, res) => {
+    const files = fs.readdirSync(PUBLIC_UPLOAD_FOLDER);
+    res.render('public', { files: files });
+});
+
+app.get('/public/download/:filename', (req, res) => {
+    const filePath = path.join(PUBLIC_UPLOAD_FOLDER, req.params.filename);
+    if (fs.existsSync(filePath)) {
+        res.download(filePath);
+    } else {
+        res.status(404).send('File not found');
+    }
+});
+
+// Ownership Map: { "file.txt": "NeonPanda#42" }
+let publicFileOwners = {};
+
+app.post('/public/upload', publicUpload.single('file'), (req, res) => {
+    if (!req.file) return res.status(400).json({ error: "No file" });
+    
+    // Save owner
+    const uploader = req.body.uploader || 'Anonymous';
+    publicFileOwners[req.file.filename] = uploader;
+    
+    io.emit('public_file_added', { filename: req.file.filename, uploader: uploader });
+    res.json({ success: true });
+});
+
+app.delete('/public/delete/:filename', (req, res) => {
+    const filename = req.params.filename;
+    const requester = req.query.requester;
+    const clientIp = req.socket.remoteAddress;
+    const isHost = clientIp === '::1' || clientIp === '127.0.0.1' || clientIp === '::ffff:127.0.0.1';
+    
+    const owner = publicFileOwners[filename];
+    
+    // Allow if: Host OR Owner matches OR No owner recorded (legacy file)
+    if (isHost || !owner || owner === requester) {
+        const filePath = path.join(PUBLIC_UPLOAD_FOLDER, filename);
+        if (fs.existsSync(filePath)) {
+            fs.unlinkSync(filePath);
+            delete publicFileOwners[filename];
+            // Broadcast WHO deleted it
+            const deleterName = isHost ? 'Host' : requester;
+            io.emit('public_file_deleted', { filename: filename, deleter: deleterName });
+            res.json({ success: true });
+        } else {
+            res.status(404).json({ error: "Not found" });
+        }
+    } else {
+        res.status(403).json({ error: "Permission denied. Only " + owner + " can delete this." });
+    }
+});
+
 app.get('/', (req, res) => {
-    // Discovery / Scan Page
-    const clientIp = req.socket.remoteAddress.replace(/^.*:/, ''); // Simple IP clean
-    res.render('scan', { client_ip: clientIp }); // 'scan.html' must be updated to use EJS syntax if needed
+    // New Hub Page
+    const serverIp = ip.address();
+    res.render('hub', { server_ip: serverIp });
+});
+
+app.get('/p2p', (req, res) => {
+    // Discovery / Scan Page (was root)
+    const clientIp = req.socket.remoteAddress.replace(/^.*:/, ''); 
+    const serverIp = ip.address(); 
+    res.render('p2p_scan', { client_ip: clientIp, server_ip: serverIp });
+});
+
+app.get('/clipboard', (req, res) => {
+    res.render('clipboard');
 });
 
 app.get('/index', (req, res) => {
@@ -148,6 +205,12 @@ io.on('connection', (socket) => {
         
         delete connectedClients[socket.id];
         io.emit('update_device_list', getClientList());
+
+        // Auto-Wipe Clipboard if everyone leaves
+        if (Object.keys(connectedClients).length === 0) {
+            console.log("All clients disconnected. Wiping clipboard history.");
+            clipboardHistory = [];
+        }
     });
 
     socket.on('request_device_list', () => {
@@ -202,17 +265,18 @@ io.on('connection', (socket) => {
     });
 
     function clearUploads() {
-        fs.readdir(UPLOAD_FOLDER, (err, files) => {
-            if (err) return console.error("Error reading uploads:", err);
-            if (files.length === 0) return;
-            
-            console.log("Session ended. Clearing upload folder...");
-            for (const file of files) {
-                fs.unlink(path.join(UPLOAD_FOLDER, file), err => {
-                    if (err) console.error(`Failed to delete ${file}:`, err);
+        try {
+            if (fs.existsSync(UPLOAD_FOLDER)) {
+                // Nuke the whole folder content synchronously
+                fs.readdirSync(UPLOAD_FOLDER).forEach(file => {
+                    const curPath = path.join(UPLOAD_FOLDER, file);
+                    fs.rmSync(curPath, { recursive: true, force: true });
                 });
+                console.log("Upload folder cleared.");
             }
-        });
+        } catch (err) {
+            console.error("Error clearing uploads:", err);
+        }
     }
 
     socket.on('disconnect_peer', () => {
@@ -244,6 +308,23 @@ io.on('connection', (socket) => {
         }
     });
 
+    // Clipboard Sync
+    socket.on('clipboard_update', (data) => {
+        // Broadcast text to EVERYONE (Simple & Fast)
+        socket.broadcast.emit('clipboard_sync', data);
+    });
+
+    socket.on('save_clip', (data) => {
+        const clip = { id: Date.now(), text: data.text, sender: data.sender };
+        clipboardHistory.unshift(clip); // Add to top
+        if (clipboardHistory.length > 20) clipboardHistory.pop(); // Limit to 20
+        io.emit('history_update', clipboardHistory);
+    });
+
+    socket.on('request_history', () => {
+        socket.emit('history_update', clipboardHistory);
+    });
+
     socket.on('request_cancel_upload', () => {
         const client = connectedClients[socket.id];
         if (client && client.room) {
@@ -258,6 +339,8 @@ io.on('connection', (socket) => {
         if (client && client.room) {
             // Notify room that peer disconnected temporarily
             socket.to(client.room).emit('peer_disconnected_temp');
+            // Ensure any active transfers are cancelled on the other end
+            socket.to(client.room).emit('peer_upload_cancelled');
         }
         
         delete connectedClients[socket.id];
@@ -270,5 +353,16 @@ const HOST = '0.0.0.0';
 const PORT = 5001;
 
 server.listen(PORT, HOST, () => {
-    console.log(`🚀 Node.js High-Performance Server running on http://${ip.address()}:${PORT}`);
+    const localUrl = `http://localhost:${PORT}`;
+    const networkUrl = `http://${ip.address()}:${PORT}`;
+    console.log(`\n🚀 Glass P2P is Running!`);
+    console.log(`----------------------------`);
+    console.log(`Local:   ${localUrl}`);
+    console.log(`Network: ${networkUrl}`);
+    console.log(`----------------------------\n`);
+    console.log(`Files will be saved to: ${UPLOAD_FOLDER}`);
+
+    // Auto-open browser
+    const startCmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
+    exec(`${startCmd} ${localUrl}`);
 });
