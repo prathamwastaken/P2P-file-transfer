@@ -111,6 +111,9 @@ app.get('/public/download/:filename', (req, res) => {
 // Ownership Map: { "file.txt": "NeonPanda#42" }
 let publicFileOwners = {};
 
+// WebRTC Rooms
+const webrtcRooms = {};
+
 app.post('/public/upload', publicUpload.single('file'), (req, res) => {
     if (!req.file) return res.status(400).json({ error: "No file" });
     
@@ -148,10 +151,31 @@ app.delete('/public/delete/:filename', (req, res) => {
     }
 });
 
+// --- Main Routes ---
+
 app.get('/', (req, res) => {
-    // New Hub Page
+    // Portal / Landing Page (Internet/Network Entry)
+    res.render('portal');
+});
+
+app.get('/hub', (req, res) => {
+    // Native App Dashboard
     const serverIp = ip.address();
     res.render('hub', { server_ip: serverIp });
+});
+
+app.get('/web', (req, res) => {
+    // WebRTC Module
+    res.render('webrtc');
+});
+
+app.get('/download', (req, res) => {
+    const exePath = path.join(__dirname, 'file transfer.exe');
+    if (fs.existsSync(exePath)) {
+        res.download(exePath);
+    } else {
+        res.status(404).send('Download not available yet. Host must build the app.');
+    }
 });
 
 app.get('/p2p', (req, res) => {
@@ -259,24 +283,57 @@ io.on('connection', (socket) => {
     // Update everyone's list
     io.emit('update_device_list', getClientList());
 
+    // --- WebRTC Signaling ---
+    socket.on('webrtc-create-room', () => {
+        const roomCode = Math.floor(100000 + Math.random() * 900000).toString();
+        webrtcRooms[roomCode] = [socket.id];
+        socket.join(roomCode);
+        socket.emit('room-created', roomCode);
+    });
+
+    socket.on('webrtc-join-room', (roomCode) => {
+        if (webrtcRooms[roomCode] && webrtcRooms[roomCode].length < 2) {
+            webrtcRooms[roomCode].push(socket.id);
+            socket.join(roomCode);
+            socket.emit('room-joined', roomCode);
+            io.to(roomCode).emit('start-webrtc', webrtcRooms[roomCode]);
+        } else {
+            socket.emit('room-not-found');
+        }
+    });
+
+    socket.on('webrtc-signal', (payload) => {
+        io.to(payload.to).emit('webrtc-signal', payload.data);
+    });
+
     socket.on('disconnect', () => {
         console.log(`Client disconnected: ${socket.id}`);
         
+        // 1. Handle P2P App Disconnect
         const client = connectedClients[socket.id];
         if (client && client.paired_with) {
             const partnerSid = client.paired_with;
-            // Notify partner if they are still connected
             if (connectedClients[partnerSid]) {
                 io.to(partnerSid).emit('peer_disconnected_temp');
-                // We keep the partner as 'paired' in spirit, but on server we might reset to available
-                // so they can accept new connections if the original user never comes back.
                 connectedClients[partnerSid].status = 'available';
                 connectedClients[partnerSid].paired_with = null;
             }
         }
-        
         delete connectedClients[socket.id];
         io.emit('update_device_list', getClientList());
+
+        // 2. Handle WebRTC Disconnect
+        for (const roomCode in webrtcRooms) {
+            const index = webrtcRooms[roomCode].indexOf(socket.id);
+            if (index !== -1) {
+                webrtcRooms[roomCode].splice(index, 1);
+                io.to(roomCode).emit('peer-disconnected', socket.id);
+                if (webrtcRooms[roomCode].length === 0) {
+                    delete webrtcRooms[roomCode];
+                }
+                break;
+            }
+        }
 
         // Auto-Wipe Clipboard if everyone leaves
         if (Object.keys(connectedClients).length === 0) {
@@ -451,21 +508,6 @@ io.on('connection', (socket) => {
         io.to('admin_room').emit('admin_log', 'Shutting down server...');
         setTimeout(() => process.exit(0), 1000);
     });
-
-    socket.on('disconnect', () => {
-        console.log(`Client disconnected: ${socket.id}`);
-        
-        const client = connectedClients[socket.id];
-        if (client && client.room) {
-            // Notify room that peer disconnected temporarily
-            socket.to(client.room).emit('peer_disconnected_temp');
-            // Ensure any active transfers are cancelled on the other end
-            socket.to(client.room).emit('peer_upload_cancelled');
-        }
-        
-        delete connectedClients[socket.id];
-        io.emit('update_device_list', getClientList());
-    });
 });
 
 // --- Start Server ---
@@ -477,12 +519,13 @@ server.listen(PORT, HOST, () => {
     const networkUrl = `http://${ip.address()}:${PORT}`;
     console.log(`\n🚀 Glass P2P is Running!`);
     console.log(`----------------------------`);
-    console.log(`Local:   ${localUrl}`);
+    console.log(`Portal:  ${localUrl}/`);
+    console.log(`Hub:     ${localUrl}/hub`);
     console.log(`Network: ${networkUrl}`);
     console.log(`----------------------------\n`);
     console.log(`Files will be saved to: ${UPLOAD_FOLDER}`);
 
-    // Auto-open browser
+    // Auto-open browser to HUB (Native App Experience)
     const startCmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
-    exec(`${startCmd} ${localUrl}`);
+    exec(`${startCmd} ${localUrl}/hub`);
 });

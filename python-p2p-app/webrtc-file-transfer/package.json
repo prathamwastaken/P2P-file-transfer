@@ -1,0 +1,19 @@
+{
+  "name": "webrtc-file-transfer",
+  "version": "1.0.0",
+  "description": "Web-based P2P local file transfer",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "tunnel": "ngrok http 3000"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "qrcode": "^1.5.1",
+    "simple-peer": "^9.11.1",
+    "socket.io": "^4.5.4"
+  },
+  "devDependencies": {
+    "ngrok": "^5.0.0-beta.2"
+  }
+}
