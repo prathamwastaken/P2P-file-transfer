@@ -97,9 +97,14 @@ document.addEventListener("DOMContentLoaded", function () {
         let formData = new FormData();
         formData.append("file", file);
 
+        // Get Room ID from URL
+        const urlParams = new URLSearchParams(window.location.search);
+        const roomId = urlParams.get('room');
+        const uploadUrl = roomId ? `/upload?room=${roomId}` : '/upload';
+
         let xhr = new XMLHttpRequest();
         uploadControllers.set(file.name, xhr);
-        xhr.open("POST", "/upload", true);
+        xhr.open("POST", uploadUrl, true);
 
         let lastLoaded = 0;
         let lastTime = Date.now();
@@ -149,45 +154,61 @@ document.addEventListener("DOMContentLoaded", function () {
         };
 
         xhr.onload = function () {
-            activeUploads--;
-            uploadControllers.delete(file.name);
-            // Ensure progress reflects completion even if total wasn't computable
-            fileProgress.set(file.name, 1);
-            updateTotalProgress();
-
-            if (xhr.status === 200) {
-                // Successfully uploaded this file
-                console.log(`Successfully uploaded ${file.name}`);
-                
-                // Final socket update
-                if (window.socket) {
-                    window.socket.emit('upload_progress', {
-                        filename: file.name,
-                        percent: 100,
-                        speed: "Completed"
-                    });
+            try {
+                console.log(`[Debug] XHR Load: ${file.name}, Status: ${xhr.status}`);
+                activeUploads--;
+                uploadControllers.delete(file.name);
+                // Ensure progress reflects completion even if total wasn't computable
+                fileProgress.set(file.name, 1);
+                updateTotalProgress();
+    
+                if (xhr.status === 200) {
+                    // Successfully uploaded this file
+                    console.log(`Successfully uploaded ${file.name}`);
+                    
+                    // Optimistic UI Update
+                    if (window.addFileToList) {
+                        try {
+                            window.addFileToList(file.name);
+                        } catch (uiErr) {
+                            console.error("[Debug] UI Update Error:", uiErr);
+                        }
+                    }
+                    
+                    // Final socket update
+                    if (window.socket) {
+                        window.socket.emit('upload_progress', {
+                            filename: file.name,
+                            percent: 100,
+                            speed: "Completed"
+                        });
+                    }
+    
+                    if (activeUploads === 0) {
+                        // All files in the batch are done
+                        console.log("[Debug] All uploads complete");
+                        uploadStatus.textContent = "Upload complete!";
+                        // --- REMOVED location.reload() ---
+                        // Let SocketIO event handle UI update in index.html
+                        // Optionally reset progress bar after a delay
+                        resetProgress();
+                        // Clear the selection after successful upload
+                        selectedFiles = [];
+                        fileList.innerHTML = ""; // Clear the upload list UI
+                        toggleUploadButton();
+                    }
+                } else {
+                    // Handle server-side upload failure for this file
+                    uploadStatus.textContent = `Upload failed for ${file.name} (Status: ${xhr.status})`;
+                    console.error(`[Debug] Server returned ${xhr.status} for ${file.name}`);
+                    // Consider adding more specific error feedback if the server provides it
+                    if (activeUploads === 0) {
+                        // Reset progress if this was the last file and it failed
+                        resetProgress();
+                    }
                 }
-
-                if (activeUploads === 0) {
-                    // All files in the batch are done
-                    uploadStatus.textContent = "Upload complete!";
-                    // --- REMOVED location.reload() ---
-                    // Let SocketIO event handle UI update in index.html
-                    // Optionally reset progress bar after a delay
-                    resetProgress();
-                    // Clear the selection after successful upload
-                    selectedFiles = [];
-                    fileList.innerHTML = ""; // Clear the upload list UI
-                    toggleUploadButton();
-                }
-            } else {
-                // Handle server-side upload failure for this file
-                uploadStatus.textContent = `Upload failed for ${file.name} (Status: ${xhr.status})`;
-                // Consider adding more specific error feedback if the server provides it
-                if (activeUploads === 0) {
-                    // Reset progress if this was the last file and it failed
-                    resetProgress();
-                }
+            } catch (e) {
+                console.error("[Debug] Critical Error in onload:", e);
             }
         };
 
@@ -343,7 +364,11 @@ document.addEventListener("DOMContentLoaded", function () {
     };
 
     function performDelete(filename) {
-        fetch(`/delete/${filename}`, { method: "DELETE" })
+        const urlParams = new URLSearchParams(window.location.search);
+        const roomId = urlParams.get('room');
+        const deleteUrl = roomId ? `/delete/${roomId}/${filename}` : `/delete/${filename}`;
+
+        fetch(deleteUrl, { method: "DELETE" })
             .then(response => {
                 if (!response.ok) {
                     return response.json().catch(() => {

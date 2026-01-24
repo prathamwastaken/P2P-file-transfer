@@ -33,3 +33,45 @@ Today we transformed a basic P2P concept into a high-performance, polished, and 
 ---
 **Status:** High-speed version is fully functional and packaged.
 **Next Milestone:** Future native ports (C#/Kotlin) and mDNS re-integration.
+
+## Update - January 22, 2026
+### Project: Glass P2P (Multifunctional Hub)
+**Git Commit:** `multifunctional app 1 prototype`
+
+#### 🚀 Major Accomplishments
+
+#### 1. Modular Architecture (The Glass Hub)
+- **Central Dashboard:** Created a main landing page (`hub.html`) using a split layout:
+    - **Sidebar:** Dynamic QR Code for instant mobile connection.
+    - **Main:** A 3-column grid of tool modules.
+- **Routing:** Decoupled features into separate routes (`/p2p`, `/clipboard`, `/public`).
+
+#### 2. Universal Identity System
+- **Random Usernames:** Implemented a persistent identity generator (e.g., `NeonPanda#42`).
+- **localStorage Persistence:** Identities are saved locally and can be renamed by the user.
+- **Ownership Tagging:** Every clipboard entry and public file is now tagged with its creator's name.
+
+#### 3. Enhanced Clipboard Module
+- **Live Sync:** Real-time text synchronization across all connected devices.
+- **Shared History:** A shared "Saved Clips" list holding the last 20 entries.
+- **Mobile Support:** Implemented a legacy fallback for clipboard copying on non-HTTPS mobile browsers.
+- **Auto-Wipe:** Privacy feature that automatically clears the shared clipboard history when the last user disconnects.
+
+#### 4. Public Share Module (Passive Hosting)
+- **One-to-Many Sharing:** A central bucket where anyone can broadcast files to the entire network.
+- **Ownership Enforcement:** Restricted file deletion to the original uploader (or the host PC).
+- **Toast Notifications:** Real-time bottom-right alerts ("Someone uploaded file.jpg") for all network activity.
+- **High-Speed UI:** Integrated progress bars and real-time MB/s meters for public uploads.
+
+---
+**Status:** Multifunctional prototype is stable and feature-rich.
+**Next Steps:** Folder support, Private Clipboard, and mDNS discovery.
+
+#### 🔮 Future Roadmap: Host Admin Dashboard
+Designed for the Host PC (localhost only) to manage the network.
+1.  **Connected Devices Panel:** View a live list of all IP addresses and Usernames currently connected to the Hub.
+2.  **Admin Controls:**
+    *   **Wipe Clipboard:** Button to instantly clear global clipboard history.
+    *   **Purge Public Files:** Button to delete all files in the Public Share bucket.
+3.  **Server Management:**
+    *   **Shutdown Button:** A UI button to gracefully stop the Node.js server and close the application (useful for the EXE version).

@@ -58,6 +58,7 @@
     // 0. Init
     socket.on('connect', () => {
         socket.emit('request_history');
+        socket.emit('update_activity', { activity: 'Clipboard', username: myName });
     });
 
     // 1. Send Updates (Live Sync)

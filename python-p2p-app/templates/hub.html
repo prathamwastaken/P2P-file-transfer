@@ -6,6 +6,7 @@
     <title>Glass Hub</title>
     <link rel="stylesheet" href="/static/style.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.4/socket.io.js"></script>
 </head>
 <body>
 
@@ -16,7 +17,8 @@
             <p style="opacity: 0.7; margin: 0;">Select a Tool</p>
         </div>
         <div style="text-align: right;">
-            <div style="font-size: 0.8rem; opacity: 0.6;">Welcome,</div>
+            <a href="/admin" id="admin-btn" style="display: none; font-size: 0.8rem; margin-right: 15px; color: #ff5252; text-decoration: none; border: 1px solid rgba(255, 82, 82, 0.3); padding: 5px 10px; border-radius: 8px;">Admin Dashboard</a>
+            <span style="font-size: 0.8rem; opacity: 0.6;">Welcome,</span>
             <div id="user-identity" style="font-size: 1.2rem; font-weight: bold; color: #00c6ff; cursor: pointer; border-bottom: 1px dashed rgba(255,255,255,0.3);" title="Click to rename">...</div>
         </div>
     </div>
@@ -68,6 +70,8 @@
 </div>
 
 <script>
+    const socket = io();
+
     // QR Generation Logic
     const serverIp = "<%= server_ip %>";
     const port = window.location.port || "5001";
@@ -75,7 +79,9 @@
     const networkUrl = `${protocol}//${serverIp}:${port}`;
 
     // Only show QR if we are on Desktop (heuristic: localhost access usually implies host)
-    // Or just show it anyway on desktop layout, CSS hides it on mobile
+    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+        document.getElementById('admin-btn').style.display = 'inline-block';
+    }
     
     new QRCode(document.getElementById("qrcode"), {
         text: networkUrl,
@@ -105,6 +111,9 @@
         localStorage.setItem('glass_username', currentName);
     }
     identityEl.textContent = currentName;
+
+    // Report Activity
+    socket.emit('update_activity', { activity: 'Hub Menu', username: currentName });
 
     // Rename
     identityEl.onclick = () => {

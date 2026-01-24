@@ -49,8 +49,8 @@
     </h3>
     <ul id="download-list">
         <% files.forEach(function(file) { %>
-            <li class="file-item">
-                <a href="/downloads/<%= file %>" download>📄 <%= file %></a>
+            <li class="file-item" data-filename="<%= file %>">
+                <a href="/downloads/<%= roomId %>/<%= file %>" download>📄 <%= file %></a>
                 <button class="danger" style="padding: 5px 10px; font-size: 0.8rem;" onclick="deleteFile('<%= file %>')">Delete</button>
             </li>
         <% }); %>
@@ -84,6 +84,11 @@
 <script>
     const socket = io();
     window.socket = socket; // Make global for script.js
+    
+    // Get Room ID globally
+    const urlParams = new URLSearchParams(window.location.search);
+    const currentRoom = urlParams.get('room');
+
     const disconnectBtn = document.getElementById('disconnect-btn');
     const downloadList = document.getElementById('download-list');
     const reconnectOverlay = document.getElementById('reconnect-overlay');
@@ -130,6 +135,8 @@
     // --- Socket Events ---
     socket.on('connect', () => {
         console.log("Connected to transfer room");
+        const myName = localStorage.getItem('glass_username') || "Anonymous";
+        socket.emit('update_activity', { activity: 'Transferring', username: myName });
         
         // Join the room specified in URL
         const urlParams = new URLSearchParams(window.location.search);
@@ -186,25 +193,41 @@
         }, 1000);
     }
 
-    socket.on('file_uploaded', (data) => {
-        // Add new file to list dynamically
+    window.addFileToList = function(filename) {
+        // Prevent duplicates
+        if (document.querySelector(`.file-item[data-filename="${CSS.escape(filename)}"]`)) return;
+
         const li = document.createElement('li');
         li.className = 'file-item';
+        li.setAttribute('data-filename', filename);
         li.innerHTML = `
-            <a href="/downloads/${data.filename}" download>📄 ${data.filename}</a>
-            <button class="danger" style="padding: 5px 10px; font-size: 0.8rem;" onclick="deleteFile('${data.filename}')">Delete</button>
+            <a href="/downloads/${currentRoom}/${filename}" download>📄 ${filename}</a>
+            <button class="danger" style="padding: 5px 10px; font-size: 0.8rem;" onclick="deleteFile('${filename}')">Delete</button>
         `;
         downloadList.appendChild(li);
+    };
+
+    socket.on('file_uploaded', (data) => {
+        console.log("File uploaded event received:", data);
+        window.addFileToList(data.filename);
     });
 
     socket.on('file_deleted', (data) => {
-        // Remove file from list
-        const links = downloadList.querySelectorAll('a');
-        links.forEach(link => {
-            if (link.getAttribute('href') === `/downloads/${data.filename}`) {
-                link.parentElement.remove();
-            }
-        });
+        // Use robust attribute selector
+        // Note: Filenames with quotes might break selector, but for standard files it's fine.
+        // For production, escape CSS selector.
+        const item = document.querySelector(`.file-item[data-filename="${CSS.escape(data.filename)}"]`);
+        if (item) {
+            item.remove();
+        } else {
+            // Fallback for older items or if selector fails
+            const links = downloadList.querySelectorAll('a');
+            links.forEach(link => {
+                if (link.getAttribute('href').endsWith(`/${data.filename}`)) {
+                    link.parentElement.remove();
+                }
+            });
+        }
     });
 
     socket.on('peer_disconnected', () => {
@@ -214,17 +237,27 @@
 
     // --- Actions ---
     disconnectBtn.addEventListener('click', () => {
-        downloadList.innerHTML = ''; // Clear ghost files locally
+        downloadList.innerHTML = ''; 
         socket.emit('disconnect_peer');
         window.location.href = '/p2p';
     });
 
-    // We assume deleteFile is globally available or defined in script.js, 
-    // but just in case, let's proxy it if it's not on window
-    if (!window.deleteFile) {
-        window.deleteFile = function(filename) {
-            fetch(`/delete/${filename}`, { method: 'DELETE' });
+    // Define deleteFile locally to ensure it uses the correct Room ID
+    window.deleteFile = function(filename) {
+        if (!window.showConfirmModal) {
+             if(!confirm("Delete " + filename + "?")) return;
+             doDelete(filename);
+        } else {
+             window.showConfirmModal("Delete File", "Delete " + filename + "?", () => doDelete(filename));
         }
+    };
+    
+    function doDelete(filename) {
+        fetch(`/delete/${currentRoom}/${filename}`, { method: 'DELETE' })
+            .then(res => res.json())
+            .then(data => {
+                if(data.error) alert(data.error);
+            });
     }
 </script>
 

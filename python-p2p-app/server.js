@@ -22,10 +22,37 @@ if (!fs.existsSync(PUBLIC_UPLOAD_FOLDER)) fs.mkdirSync(PUBLIC_UPLOAD_FOLDER);
 
 // --- Multer Configuration (Private P2P) ---
 const storage = multer.diskStorage({
-    destination: (req, file, cb) => cb(null, UPLOAD_FOLDER),
-    filename: (req, file, cb) => cb(null, file.originalname)
+    destination: (req, file, cb) => {
+        const roomId = req.query.room;
+        console.log(`[Debug] Upload Request for Room: ${roomId}`);
+        
+        if (!roomId) {
+            console.error("[Debug] Missing room ID");
+            return cb(new Error("Missing room ID in upload request"));
+        }
+        
+        const roomDir = path.join(UPLOAD_FOLDER, roomId);
+        console.log(`[Debug] Target Dir: ${roomDir}`);
+        
+        try {
+            if (!fs.existsSync(roomDir)) {
+                console.log(`[Debug] Creating directory: ${roomDir}`);
+                fs.mkdirSync(roomDir, { recursive: true });
+            }
+            cb(null, roomDir);
+        } catch (e) {
+            console.error("[Debug] Mkdir Error:", e);
+            cb(e);
+        }
+    },
+    filename: (req, file, cb) => {
+        cb(null, file.originalname);
+    }
 });
-const upload = multer({ storage: storage });
+const upload = multer({ 
+    storage: storage,
+    limits: { fileSize: 10 * 1024 * 1024 * 1024 } // 10GB
+});
 
 // --- Multer Configuration (Public Share) ---
 const publicStorage = multer.diskStorage({
@@ -48,7 +75,20 @@ function getClientList() {
     return Object.keys(connectedClients).map(sid => ({
         sid: sid,
         ip: connectedClients[sid].ip,
-        status: connectedClients[sid].status
+        username: connectedClients[sid].username || 'Anonymous',
+        status: connectedClients[sid].status,
+        activity: connectedClients[sid].activity || 'Idle'
+    }));
+}
+
+function getFullClientList() {
+    return Object.keys(connectedClients).map(sid => ({
+        sid: sid,
+        ip: connectedClients[sid].ip,
+        username: connectedClients[sid].username || 'Anonymous',
+        status: connectedClients[sid].status,
+        activity: connectedClients[sid].activity || 'Idle',
+        room: connectedClients[sid].room || '-'
     }));
 }
 
@@ -125,20 +165,53 @@ app.get('/clipboard', (req, res) => {
     res.render('clipboard');
 });
 
+app.get('/admin', (req, res) => {
+    // Security: Only allow localhost
+    const clientIp = req.socket.remoteAddress;
+    if (clientIp === '::1' || clientIp === '127.0.0.1' || clientIp === '::ffff:127.0.0.1') {
+        res.render('admin');
+    } else {
+        res.status(403).send('Access Denied: Admin panel is for Host PC only.');
+    }
+});
+
+function getFullClientList() {
+    return Object.keys(connectedClients).map(sid => ({
+        sid: sid,
+        ip: connectedClients[sid].ip,
+        username: connectedClients[sid].username || 'Anonymous',
+        status: connectedClients[sid].status,
+        activity: connectedClients[sid].activity || 'Idle',
+        room: connectedClients[sid].room || '-'
+    }));
+}
+
 app.get('/index', (req, res) => {
     // Transfer Page
-    fs.readdir(UPLOAD_FOLDER, (err, files) => {
+    const roomId = req.query.room;
+    if (!roomId) return res.redirect('/p2p'); // Force back if no room
+
+    const roomDir = path.join(UPLOAD_FOLDER, roomId);
+    
+    // Ensure room dir exists so readdir doesn't crash
+    if (!fs.existsSync(roomDir)) {
+        // If room doesn't exist, it's empty
+        return res.render('index', { files: [], roomId: roomId });
+    }
+
+    fs.readdir(roomDir, (err, files) => {
         if (err) files = [];
-        // Server IP logic (simplified)
-        res.render('index', { files: files });
+        console.log(`Rendering index for room: ${roomId}`);
+        res.render('index', { files: files, roomId: roomId });
     });
 });
 
-app.get('/downloads/:filename', (req, res) => {
+app.get('/downloads/:room/:filename', (req, res) => {
+    const roomId = req.params.room;
     const filename = req.params.filename;
-    const filePath = path.join(UPLOAD_FOLDER, filename);
+    const filePath = path.join(UPLOAD_FOLDER, roomId, filename);
+    
     if (fs.existsSync(filePath)) {
-        // High-performance streaming with 4MB buffer (Balanced for stability)
         const stream = fs.createReadStream(filePath, { highWaterMark: 4 * 1024 * 1024 });
         res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
         stream.pipe(res);
@@ -152,23 +225,22 @@ app.post('/upload', upload.single('file'), (req, res) => {
         return res.status(400).json({ success: false, error: "No file" });
     }
     
-    console.log(`File uploaded: ${req.file.filename}`);
-    io.emit('file_uploaded', { filename: req.file.filename }); // Broadcast to all for now
+    console.log(`File uploaded to room ${req.query.room}: ${req.file.filename}`);
+    // Broadcast only to ROOM
+    io.to(req.query.room).emit('file_uploaded', { filename: req.file.filename });
     
     res.json({ success: true, message: "Uploaded", filename: req.file.filename });
 });
 
-app.delete('/delete/:filename', (req, res) => {
+app.delete('/delete/:room/:filename', (req, res) => {
+    const roomId = req.params.room;
     const filename = req.params.filename;
-    const filePath = path.join(UPLOAD_FOLDER, filename);
+    const filePath = path.join(UPLOAD_FOLDER, roomId, filename);
     
     if (fs.existsSync(filePath)) {
         fs.unlink(filePath, (err) => {
-            if (err) {
-                console.error(err);
-                return res.status(500).json({ success: false });
-            }
-            io.emit('file_deleted', { filename: filename });
+            if (err) return res.status(500).json({ success: false });
+            io.to(roomId).emit('file_deleted', { filename: filename });
             res.json({ success: true });
         });
     } else {
@@ -267,12 +339,13 @@ io.on('connection', (socket) => {
     function clearUploads() {
         try {
             if (fs.existsSync(UPLOAD_FOLDER)) {
-                // Nuke the whole folder content synchronously
+                // Nuke everything EXCEPT 'public' folder
                 fs.readdirSync(UPLOAD_FOLDER).forEach(file => {
+                    if (file === 'public') return; // Skip public folder
                     const curPath = path.join(UPLOAD_FOLDER, file);
                     fs.rmSync(curPath, { recursive: true, force: true });
                 });
-                console.log("Upload folder cleared.");
+                console.log("Upload folder cleared (preserved public).");
             }
         } catch (err) {
             console.error("Error clearing uploads:", err);
@@ -330,6 +403,53 @@ io.on('connection', (socket) => {
         if (client && client.room) {
             socket.to(client.room).emit('stop_upload_command');
         }
+    });
+
+    // --- Activity Tracking ---
+    socket.on('update_activity', (data) => {
+        // Support both old string format and new object format
+        const activity = typeof data === 'string' ? data : data.activity;
+        const username = typeof data === 'object' ? data.username : null;
+
+        if (connectedClients[socket.id]) {
+            connectedClients[socket.id].activity = activity;
+            if (username) connectedClients[socket.id].username = username;
+            
+            io.to('admin_room').emit('admin_update_clients', getFullClientList());
+        }
+    });
+
+    // --- Admin Commands ---
+    socket.on('admin_join', () => {
+        const ip = socket.handshake.address.replace(/^.*:/, '');
+        if (ip === '1' || ip === '127.0.0.1' || ip === '::1') {
+            socket.join('admin_room');
+            socket.emit('admin_update_clients', getFullClientList());
+        }
+    });
+
+    socket.on('admin_wipe_clipboard', () => {
+        clipboardHistory = [];
+        io.emit('history_update', []);
+        io.to('admin_room').emit('admin_log', 'Clipboard wiped.');
+    });
+
+    socket.on('admin_purge_public', () => {
+        try {
+            if (fs.existsSync(PUBLIC_UPLOAD_FOLDER)) {
+                fs.readdirSync(PUBLIC_UPLOAD_FOLDER).forEach(file => {
+                    fs.unlinkSync(path.join(PUBLIC_UPLOAD_FOLDER, file));
+                });
+                publicFileOwners = {};
+                io.emit('public_files_cleared'); 
+                io.to('admin_room').emit('admin_log', 'Public files purged.');
+            }
+        } catch (e) { console.error(e); }
+    });
+
+    socket.on('admin_shutdown', () => {
+        io.to('admin_room').emit('admin_log', 'Shutting down server...');
+        setTimeout(() => process.exit(0), 1000);
     });
 
     socket.on('disconnect', () => {

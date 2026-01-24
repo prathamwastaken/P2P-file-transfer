@@ -115,6 +115,10 @@
     // 1. Join network
     socket.on('connect', () => {
         console.log("Connected to signal server");
+        const myName = localStorage.getItem('glass_username') || "Anonymous";
+        // Send Activity AND Username
+        socket.emit('update_activity', { activity: 'Scanning P2P', username: myName });
+        socket.emit('request_device_list');
     });
 
     // 2. Listen for device updates
@@ -129,11 +133,18 @@
     function renderDevices(devices) {
         deviceListEl.innerHTML = '';
         
-        // Filter out self if possible, though server might do it
-        const others = devices.filter(d => d.ip !== myIp);
+        // Filter logic:
+        // 1. Not me
+        // 2. Activity is 'Scanning P2P' (Available)
+        // 3. Status is 'available' (Not in a room)
+        const others = devices.filter(d => 
+            d.ip !== myIp && 
+            d.activity === 'Scanning P2P' &&
+            d.status === 'available'
+        );
 
         if (others.length === 0) {
-            deviceListEl.innerHTML = '<div style="grid-column: 1/-1; opacity: 0.5;">No other devices found yet.<br>Open this page on another device.</div>';
+            deviceListEl.innerHTML = '<div style="grid-column: 1/-1; opacity: 0.5;">No other available devices found.<br>Ask them to open "Direct P2P".</div>';
             return;
         }
 
@@ -144,7 +155,7 @@
             
             card.innerHTML = `
                 <div class="device-icon">💻</div>
-                <div style="font-weight: bold;">Device</div>
+                <div style="font-weight: bold; font-size: 1.1rem; margin-bottom: 5px;">${device.username || 'Device'}</div>
                 <div class="device-ip">${device.ip}</div>
                 <div style="font-size: 0.7rem; color: #00f260; margin-top: 5px;">${device.status}</div>
             `;

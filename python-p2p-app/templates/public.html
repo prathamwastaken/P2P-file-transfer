@@ -115,6 +115,11 @@
     // Identity
     const myName = localStorage.getItem('glass_username') || "Anonymous";
 
+    // Report Activity
+    socket.on('connect', () => {
+        socket.emit('update_activity', { activity: 'Public Share', username: myName });
+    });
+
     // Toast Helper
     function showToast(message, type = 'info') {
         const toast = document.createElement('div');
@@ -222,6 +227,11 @@
         showToast(`${data.filename} deleted by ${data.deleter || 'Someone'}`, 'error');
         const card = document.querySelector(`.file-card[data-filename="${data.filename}"]`);
         if (card) card.remove();
+    });
+
+    socket.on('public_files_cleared', () => {
+        showToast("All public files purged by Admin", 'error');
+        publicList.innerHTML = '';
     });
 </script>
 
