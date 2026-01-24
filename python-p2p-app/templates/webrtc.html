@@ -36,7 +36,10 @@
             <div id="drop-area" class="file-drop-area">
                 <p>Drag & Drop files here or</p>
                 <input type="file" id="file-input" class="hidden" multiple>
-                <button id="browse-btn">Browse Files</button>
+                <div style="display: flex; gap: 10px; justify-content: center;">
+                    <button id="browse-btn">Browse Files</button>
+                    <button id="paste-btn" style="background: rgba(255,255,255,0.15);">Paste</button>
+                </div>
             </div>
             <div id="transfer-speed"></div>
         </div>
@@ -54,6 +57,9 @@
         <div id="status-log" class="status-log"></div>
     </div>
 
+    <script>
+        const SERVER_IP = "<%= server_ip %>";
+    </script>
     <script src="/socket.io/socket.io.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/simple-peer@9.11.1/simplepeer.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>

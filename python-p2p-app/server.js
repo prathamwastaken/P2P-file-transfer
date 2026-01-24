@@ -166,7 +166,8 @@ app.get('/hub', (req, res) => {
 
 app.get('/web', (req, res) => {
     // WebRTC Module
-    res.render('webrtc');
+    const serverIp = ip.address();
+    res.render('webrtc', { server_ip: serverIp });
 });
 
 app.get('/download', (req, res) => {
