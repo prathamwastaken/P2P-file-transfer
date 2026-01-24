@@ -110,6 +110,7 @@
     </div>
 </div>
 
+<script src="/static/script.js"></script>
 <script>
     const socket = io();
     const listBody = document.getElementById('client-list');
@@ -147,9 +148,35 @@
     }
 
     function adminAction(action) {
-        if (confirm("Are you sure?")) {
-            socket.emit('admin_' + action);
+        let title = "Admin Action";
+        let text = "Are you sure you want to perform this action?";
+        let yesText = "Yes, do it";
+        
+        switch(action) {
+            case 'wipe_clipboard':
+                title = "Wipe Clipboard";
+                text = "This will clear the clipboard history for ALL connected users. Continue?";
+                break;
+            case 'purge_public':
+                title = "Purge Public Files";
+                text = "This will permanently delete ALL files in the Public Share folder. This cannot be undone.";
+                yesText = "Purge";
+                break;
+            case 'shutdown':
+                title = "Stop Server";
+                text = "This will shut down the server process. All connections will be lost.";
+                yesText = "Shutdown";
+                break;
         }
+
+        window.showGlassModal({
+            title: title,
+            text: text,
+            yesText: yesText,
+            onYes: () => {
+                socket.emit('admin_' + action);
+            }
+        });
     }
 
     function log(msg) {

@@ -1,10 +1,14 @@
 document.addEventListener("DOMContentLoaded", function () {
+    const dropArea = document.getElementById("drop-area");
+    
+    // Only run upload logic if drop-area exists (i.e., we are on the transfer page)
+    if (!dropArea) return;
+
     let selectedFiles = [];
     const uploadControllers = new Map();
     let activeUploads = 0;
     let fileProgress = new Map();
 
-    const dropArea = document.getElementById("drop-area");
     const fileInput = document.getElementById("file-input");
     const uploadBtn = document.getElementById("upload-btn");
     const cancelBtn = document.getElementById("cancel-btn");
@@ -384,12 +388,109 @@ document.addEventListener("DOMContentLoaded", function () {
                     console.log(`Successfully requested deletion of ${filename}`);
                 } else {
                     console.error('Delete failed:', data.error);
-                    alert(`Failed to delete ${filename}: ${data.error}`);
+                    window.showGlassModal({ title: "Error", text: `Failed to delete ${filename}: ${data.error}` });
                 }
             })
             .catch(error => {
                 console.error("Error during delete request:", error);
-                alert(`Error deleting file: ${error.message}`);
+                window.showGlassModal({ title: "Error", text: `Error deleting file: ${error.message}` });
             });
     }
 });
+
+/* --- Global Glass Modal Implementation --- */
+(function() {
+    // 1. Inject Modal HTML if not present
+    if (!document.getElementById('glass-modal')) {
+        const modalHtml = `
+            <div id="glass-modal" class="modal-overlay" style="display: none; align-items: center; justify-content: center;">
+                <div class="modal" style="background: rgba(0, 0, 0, 0.85); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 16px; padding: 25px; width: 90%; max-width: 400px; color: white; text-align: center; box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);">
+                    <div id="gm-title" style="font-size: 1.2rem; font-weight: bold; margin-bottom: 15px; color: #fff;">Notice</div>
+                    <div id="gm-text" style="font-size: 0.95rem; margin-bottom: 20px; opacity: 0.9; line-height: 1.5;">...</div>
+                    
+                    <input type="text" id="gm-input" style="display: none; width: 100%; padding: 10px; margin-bottom: 20px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; color: white; outline: none; box-sizing: border-box;">
+
+                    <div class="modal-actions" style="display: flex; gap: 10px; justify-content: center;">
+                        <button id="gm-btn-no" class="secondary" style="padding: 8px 20px;">Cancel</button>
+                        <button id="gm-btn-yes" style="padding: 8px 20px;">OK</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.insertAdjacentHTML('beforeend', modalHtml);
+    }
+
+    const modalEl = document.getElementById('glass-modal');
+    const titleEl = document.getElementById('gm-title');
+    const textEl = document.getElementById('gm-text');
+    const inputEl = document.getElementById('gm-input');
+    const btnYes = document.getElementById('gm-btn-yes');
+    const btnNo = document.getElementById('gm-btn-no');
+
+    // Callback placeholders
+    let currentYesCallback = null;
+    let currentNoCallback = null;
+    let currentIsPrompt = false;
+
+    // Attach Static Listeners Once
+    btnYes.onclick = () => {
+        const val = inputEl.value;
+        modalEl.style.display = 'none';
+        if (currentYesCallback) currentYesCallback(currentIsPrompt ? val : true);
+    };
+
+    btnNo.onclick = () => {
+        modalEl.style.display = 'none';
+        if (currentNoCallback) currentNoCallback();
+    };
+
+    inputEl.onkeydown = (e) => {
+        if (currentIsPrompt && e.key === 'Enter') btnYes.click();
+    };
+
+    // 2. Expose Global Function
+    window.showGlassModal = function({ 
+        title = "Notice", 
+        text = "", 
+        isPrompt = false, 
+        value = "",
+        yesText = "OK", 
+        noText = "Cancel", 
+        onYes = null, 
+        onNo = null,
+        showCancel = true
+    }) {
+        // Update State
+        currentYesCallback = onYes;
+        currentNoCallback = onNo;
+        currentIsPrompt = isPrompt;
+
+        // Update UI
+        titleEl.textContent = title;
+        textEl.textContent = text;
+        btnYes.textContent = yesText;
+        btnNo.textContent = noText;
+
+        // Reset display
+        modalEl.style.display = 'flex';
+        btnNo.style.display = showCancel ? 'inline-block' : 'none';
+
+        if (isPrompt) {
+            inputEl.style.display = 'block';
+            inputEl.value = value;
+            setTimeout(() => inputEl.focus(), 100);
+        } else {
+            inputEl.style.display = 'none';
+        }
+    };
+    
+    // Legacy support wrapper
+    window.showConfirmModal = function(title, text, onYes) {
+        window.showGlassModal({
+            title: title,
+            text: text,
+            yesText: "Confirm",
+            onYes: onYes
+        });
+    }
+})();

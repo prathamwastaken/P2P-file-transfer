@@ -69,6 +69,7 @@
     </div>
 </div>
 
+<script src="/static/script.js"></script>
 <script>
     const socket = io();
 
@@ -117,12 +118,22 @@
 
     // Rename
     identityEl.onclick = () => {
-        const newName = prompt("Enter new name:", currentName);
-        if (newName && newName.trim()) {
-            currentName = newName.trim();
-            localStorage.setItem('glass_username', currentName);
-            identityEl.textContent = currentName;
-        }
+        window.showGlassModal({
+            title: "Change Identity",
+            text: "Enter your new display name:",
+            isPrompt: true,
+            value: currentName,
+            yesText: "Save",
+            onYes: (newName) => {
+                if (newName && newName.trim()) {
+                    currentName = newName.trim();
+                    localStorage.setItem('glass_username', currentName);
+                    identityEl.textContent = currentName;
+                    // Send update immediately
+                    socket.emit('update_activity', { activity: 'Hub Menu', username: currentName });
+                }
+            }
+        });
     };
 </script>
 

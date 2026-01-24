@@ -102,6 +102,7 @@
     .btn-download:hover { background: #0072ff; transform: translateY(-2px); }
 </style>
 
+<script src="/static/script.js"></script>
 <script>
     const socket = io();
     const dropArea = document.getElementById('drop-area');
@@ -196,12 +197,18 @@
     }
 
     window.deletePublicFile = function(filename) {
-        if(!confirm("Delete this public file?")) return;
-        fetch(`/public/delete/${filename}?requester=${encodeURIComponent(myName)}`, { method: 'DELETE' })
-            .then(res => res.json())
-            .then(data => {
-                if(data.error) alert(data.error);
-            });
+        window.showGlassModal({
+            title: "Delete File",
+            text: "Are you sure you want to delete this public file?",
+            yesText: "Delete",
+            onYes: () => {
+                fetch(`/public/delete/${filename}?requester=${encodeURIComponent(myName)}`, { method: 'DELETE' })
+                    .then(res => res.json())
+                    .then(data => {
+                        if(data.error) window.showGlassModal({title: "Error", text: data.error, showCancel: false});
+                    });
+            }
+        });
     }
 
     // Live Updates
