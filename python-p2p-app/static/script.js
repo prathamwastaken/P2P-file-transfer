@@ -11,6 +11,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     const fileInput = document.getElementById("file-input");
     const uploadBtn = document.getElementById("upload-btn");
+    const pasteBtn = document.getElementById("paste-btn");
     const cancelBtn = document.getElementById("cancel-btn");
     const fileList = document.getElementById("file-list");
     const progressBar = document.getElementById("progress-bar");
@@ -19,6 +20,116 @@ document.addEventListener("DOMContentLoaded", function () {
 
     progressContainer.style.display = "none";
     cancelBtn.style.display = "none";
+
+    // Handle Paste Button
+    if (pasteBtn) {
+        pasteBtn.addEventListener('click', async () => {
+            try {
+                // Try modern API first (Works on localhost/HTTPS)
+                const items = await navigator.clipboard.read();
+                const pastedFiles = [];
+                for (const item of items) {
+                    if (item.types.includes('image/png')) {
+                        const blob = await item.getType('image/png');
+                        pastedFiles.push(new File([blob], `pasted_image_${Date.now()}.png`, { type: 'image/png' }));
+                    } else if (item.types.includes('text/plain')) {
+                        const blob = await item.getType('text/plain');
+                        pastedFiles.push(new File([blob], `pasted_text_${Date.now()}.txt`, { type: 'text/plain' }));
+                    }
+                }
+                if (pastedFiles.length > 0) handleFiles(pastedFiles);
+                else window.showGlassModal({title: "Empty", text: "Clipboard is empty or format not supported."});
+            } catch (err) {
+                // Fallback for HTTP/Mobile
+                console.warn("Clipboard API failed, trying manual paste:", err);
+                handleManualPaste();
+            }
+        });
+    }
+
+    function handleManualPaste() {
+        const existingPasteModal = document.getElementById('paste-modal');
+        if (existingPasteModal) existingPasteModal.remove();
+
+        const modalHtml = `
+            <div id="paste-modal" class="modal-overlay" style="display: flex; align-items: center; justify-content: center;">
+                <div class="modal" style="background: rgba(0, 0, 0, 0.85); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 16px; padding: 25px; width: 90%; max-width: 400px; color: white; text-align: center;">
+                    <div style="font-size: 1.2rem; font-weight: bold; margin-bottom: 15px;">Paste Content</div>
+                    <div style="margin-bottom: 15px; opacity: 0.8; font-size: 0.9rem;">
+                        Tap box & paste, or select a file.
+                    </div>
+                    
+                    <div id="paste-target" contenteditable="true" style="width: 100%; height: 80px; background: rgba(255,255,255,0.1); border: 2px dashed rgba(255,255,255,0.3); border-radius: 8px; display: flex; align-items: center; justify-content: center; outline: none; overflow: hidden; box-sizing: border-box; margin-bottom: 15px; color: white; text-align: left; padding: 10px;"></div>
+
+                    <input type="file" id="manual-file-input" style="display: none;">
+                    
+                    <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+                        <button id="manual-done-btn" class="primary" style="padding: 8px 15px; font-size: 0.9rem;">✅ Done</button>
+                        <button id="manual-select-btn" class="secondary" style="padding: 8px 15px; font-size: 0.9rem;">📂 Select File</button>
+                        <button id="close-paste-modal" class="secondary" style="padding: 8px 15px; font-size: 0.9rem;">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.insertAdjacentHTML('beforeend', modalHtml);
+
+        const modal = document.getElementById('paste-modal');
+        const target = document.getElementById('paste-target');
+        const closeBtn = document.getElementById('close-paste-modal');
+        const selectBtn = document.getElementById('manual-select-btn');
+        const doneBtn = document.getElementById('manual-done-btn');
+        const fileInput = document.getElementById('manual-file-input');
+
+        // Focus for paste
+        setTimeout(() => target.focus(), 100);
+
+        closeBtn.onclick = () => modal.remove();
+        modal.onclick = (e) => { if(e.target === modal) modal.remove(); };
+
+        // Handle File Selection
+        selectBtn.onclick = () => fileInput.click();
+        fileInput.onchange = () => {
+            if (fileInput.files.length > 0) {
+                handleFiles(fileInput.files);
+                modal.remove();
+            }
+        };
+
+        // Handle Manual Text Entry / Failed Paste Events
+        doneBtn.onclick = () => {
+            const text = target.innerText.trim();
+            if (text) {
+                const blob = new Blob([text], { type: "text/plain" });
+                handleFiles([new File([blob], `pasted_text_${Date.now()}.txt`, { type: "text/plain" })]);
+                modal.remove();
+            } else {
+                modal.remove(); // Just close if empty
+            }
+        };
+
+        // Handle Paste
+        target.addEventListener('paste', (e) => {
+            // We allow the default for text so it appears in the box, but we intercept for files/images
+            const items = e.clipboardData.items;
+            const files = [];
+            let hasFiles = false;
+
+            for (let i = 0; i < items.length; i++) {
+                if (items[i].type.indexOf("image") !== -1) {
+                    hasFiles = true;
+                    const blob = items[i].getAsFile();
+                    files.push(new File([blob], `pasted_image_${Date.now()}.png`, { type: items[i].type }));
+                }
+            }
+
+            if (hasFiles) {
+                e.preventDefault(); // Stop image binary from trying to render as text
+                handleFiles(files);
+                modal.remove();
+            }
+            // If it's just text, let it paste into the box, then user clicks "Done"
+        });
+    }
 
     // Drag & Drop event handling
     ["dragenter", "dragover"].forEach(event => {

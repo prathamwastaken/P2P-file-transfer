@@ -6,7 +6,7 @@
   "bin": "server.js",
   "scripts": {
     "start": "node server.js",
-    "build": "pkg . --targets node18-win-x64 --output glass-p2p.exe",
+    "build": "pkg . --targets node18-win-x64 --output \"file transfer.exe\"",
     "build-linux": "pkg . --targets node18-linux-x64 --output glass-p2p-linux",
     "test": "echo \"Error: no test specified\" && exit 1"
   },

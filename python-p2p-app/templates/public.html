@@ -22,10 +22,20 @@
         <p>Drag & Drop to Broadcast</p>
         <input type="file" id="file-input" multiple>
         
+        <!-- Queue List -->
+        <div id="queue-list" style="text-align: left; margin: 15px 0; max-height: 150px; overflow-y: auto;"></div>
+
         <div id="progress-container" style="display: none;">
             <div id="progress-bar"></div>
         </div>
         <div id="upload-status" style="margin-top: 10px; font-size: 0.9rem; opacity: 0.8; font-family: monospace; color: #00f260;"></div>
+    </div>
+
+    <div style="display: flex; gap: 10px; justify-content: center; margin-top: 15px;">
+        <button id="paste-btn" class="secondary" style="display: flex; align-items: center; gap: 5px;">
+            <span>📋</span> Paste Clipboard
+        </button>
+        <button id="upload-btn" disabled>Upload</button>
     </div>
 
     <!-- Public Files List -->
@@ -100,6 +110,17 @@
         transition: all 0.2s;
     }
     .btn-download:hover { background: #0072ff; transform: translateY(-2px); }
+    
+    .queue-item {
+        background: rgba(255,255,255,0.1);
+        padding: 5px 10px;
+        border-radius: 5px;
+        margin-bottom: 5px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.9rem;
+    }
 </style>
 
 <script src="/static/script.js"></script>
@@ -112,6 +133,11 @@
     const progressContainer = document.getElementById('progress-container');
     const uploadStatus = document.getElementById('upload-status');
     const toastContainer = document.getElementById('toast-container');
+    const queueList = document.getElementById('queue-list');
+    const uploadBtn = document.getElementById('upload-btn');
+    const pasteBtn = document.getElementById('paste-btn');
+
+    let selectedFiles = [];
 
     // Identity
     const myName = localStorage.getItem('glass_username') || "Anonymous";
@@ -136,14 +162,175 @@
     }
 
     // Drag & Drop
-    dropArea.addEventListener('click', () => fileInput.click());
+    dropArea.addEventListener('click', (e) => {
+        if(e.target !== fileInput && e.target.tagName !== 'BUTTON') fileInput.click();
+    });
     dropArea.addEventListener('dragover', (e) => { e.preventDefault(); dropArea.classList.add('highlight'); });
     dropArea.addEventListener('dragleave', () => dropArea.classList.remove('highlight'));
     dropArea.addEventListener('drop', (e) => { e.preventDefault(); dropArea.classList.remove('highlight'); handleFiles(e.dataTransfer.files); });
     fileInput.addEventListener('change', () => handleFiles(fileInput.files));
 
+    // Handle Paste Button
+    pasteBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        try {
+            const items = await navigator.clipboard.read();
+            const pastedFiles = [];
+            for (const item of items) {
+                if (item.types.includes('image/png')) {
+                    const blob = await item.getType('image/png');
+                    pastedFiles.push(new File([blob], `pasted_image_${Date.now()}.png`, { type: 'image/png' }));
+                } else if (item.types.includes('text/plain')) {
+                    const blob = await item.getType('text/plain');
+                    pastedFiles.push(new File([blob], `pasted_text_${Date.now()}.txt`, { type: 'text/plain' }));
+                }
+            }
+            if (pastedFiles.length > 0) handleFiles(pastedFiles);
+            else window.showGlassModal({title: "Empty", text: "Clipboard is empty or format not supported."});
+        } catch (err) {
+            console.warn("Clipboard API failed, trying manual paste:", err);
+            handleManualPaste();
+        }
+    });
+
+    function handleManualPaste() {
+        const existingPasteModal = document.getElementById('paste-modal');
+        if (existingPasteModal) existingPasteModal.remove();
+
+        const modalHtml = `
+            <div id="paste-modal" class="modal-overlay" style="display: flex; align-items: center; justify-content: center;">
+                <div class="modal" style="background: rgba(0, 0, 0, 0.85); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 16px; padding: 25px; width: 90%; max-width: 400px; color: white; text-align: center;">
+                    <div style="font-size: 1.2rem; font-weight: bold; margin-bottom: 15px;">Paste Content</div>
+                    <div style="margin-bottom: 15px; opacity: 0.8; font-size: 0.9rem;">
+                        Tap box & paste, or select a file.
+                    </div>
+                    
+                    <div id="paste-target" contenteditable="true" style="width: 100%; height: 80px; background: rgba(255,255,255,0.1); border: 2px dashed rgba(255,255,255,0.3); border-radius: 8px; display: flex; align-items: center; justify-content: center; outline: none; overflow: hidden; box-sizing: border-box; margin-bottom: 15px; color: white; text-align: left; padding: 10px;"></div>
+
+                    <input type="file" id="manual-file-input" style="display: none;">
+                    
+                    <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+                        <button id="manual-done-btn" class="primary" style="padding: 8px 15px; font-size: 0.9rem;">✅ Done</button>
+                        <button id="manual-select-btn" class="secondary" style="padding: 8px 15px; font-size: 0.9rem;">📂 Select File</button>
+                        <button id="close-paste-modal" class="secondary" style="padding: 8px 15px; font-size: 0.9rem;">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.insertAdjacentHTML('beforeend', modalHtml);
+
+        const modal = document.getElementById('paste-modal');
+        const target = document.getElementById('paste-target');
+        const closeBtn = document.getElementById('close-paste-modal');
+        const selectBtn = document.getElementById('manual-select-btn');
+        const doneBtn = document.getElementById('manual-done-btn');
+        const fileInput = document.getElementById('manual-file-input');
+
+        setTimeout(() => target.focus(), 100);
+
+        closeBtn.onclick = () => modal.remove();
+        modal.onclick = (e) => { if(e.target === modal) modal.remove(); };
+
+        // Handle File Selection Fallback
+        selectBtn.onclick = () => fileInput.click();
+        fileInput.onchange = () => {
+            if (fileInput.files.length > 0) {
+                handleFiles(fileInput.files);
+                modal.remove();
+            }
+        };
+
+        // Handle Manual Text Entry
+        doneBtn.onclick = () => {
+            const text = target.innerText.trim();
+            if (text) {
+                const blob = new Blob([text], { type: "text/plain" });
+                handleFiles([new File([blob], `pasted_text_${Date.now()}.txt`, { type: "text/plain" })]);
+                modal.remove();
+            } else {
+                modal.remove();
+            }
+        };
+
+        target.addEventListener('paste', (e) => {
+            // Allow default for text so it appears in the box
+            const items = e.clipboardData.items;
+            const files = [];
+            let hasFiles = false;
+
+            for (let i = 0; i < items.length; i++) {
+                if (items[i].type.indexOf("image") !== -1) {
+                    hasFiles = true;
+                    const blob = items[i].getAsFile();
+                    files.push(new File([blob], `pasted_image_${Date.now()}.png`, { type: items[i].type }));
+                }
+            }
+
+            if (hasFiles) {
+                e.preventDefault(); // Stop image binary from trying to render
+                handleFiles(files);
+                modal.remove();
+            }
+        });
+    }
+
+    // Handle Upload Button
+    uploadBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (selectedFiles.length === 0) return;
+        
+        // Disable button
+        uploadBtn.disabled = true;
+        uploadBtn.textContent = "Uploading...";
+        
+        // Upload sequentially
+        let promiseChain = Promise.resolve();
+        
+        selectedFiles.forEach(file => {
+            promiseChain = promiseChain.then(() => new Promise(resolve => {
+                uploadFile(file, resolve);
+            }));
+        });
+        
+        promiseChain.then(() => {
+            // All done
+            selectedFiles = [];
+            renderQueue();
+            uploadBtn.disabled = true;
+            uploadBtn.textContent = "Upload";
+            progressContainer.style.display = 'none';
+            uploadStatus.textContent = "All files uploaded!";
+            setTimeout(() => { uploadStatus.textContent = ""; }, 2000);
+        });
+    });
+
     function handleFiles(files) {
-        Array.from(files).forEach(uploadFile);
+        Array.from(files).forEach(file => {
+            selectedFiles.push(file);
+        });
+        renderQueue();
+    }
+
+    function renderQueue() {
+        queueList.innerHTML = '';
+        selectedFiles.forEach((file, index) => {
+            const div = document.createElement('div');
+            div.className = 'queue-item';
+            div.innerHTML = `
+                <span>${file.name}</span>
+                <button class="btn-small danger" style="width:20px; height:20px; font-size:12px;" onclick="removeQueueItem(${index})">×</button>
+            `;
+            queueList.appendChild(div);
+        });
+        
+        // Enable upload button if files exist
+        uploadBtn.disabled = selectedFiles.length === 0;
+    }
+    
+    // Expose for onclick
+    window.removeQueueItem = function(index) {
+        selectedFiles.splice(index, 1);
+        renderQueue();
     }
 
     function formatSpeed(bytesPerSec) {
@@ -153,7 +340,7 @@
         return (bytesPerSec / Math.pow(1024, i)).toFixed(1) + " " + units[i];
     }
 
-    function uploadFile(file) {
+    function uploadFile(file, onComplete) {
         const formData = new FormData();
         formData.append('file', file);
         formData.append('uploader', myName); // Send Identity
@@ -178,7 +365,7 @@
                     const speedBytesPerSec = (diffLoaded / diffTime) * 1000;
                     const speedText = formatSpeed(speedBytesPerSec);
                     
-                    uploadStatus.textContent = `${Math.round(percent)}% - ${speedText}`;
+                    uploadStatus.textContent = `Uploading ${file.name}... ${Math.round(percent)}% - ${speedText}`;
                     
                     lastLoaded = e.loaded;
                     lastTime = now;
@@ -187,10 +374,12 @@
         };
         
         xhr.onload = () => {
-            progressContainer.style.display = 'none';
-            progressBar.style.width = '0%';
-            uploadStatus.textContent = "Upload Complete!";
-            setTimeout(() => { uploadStatus.textContent = ""; }, 2000);
+            if (onComplete) onComplete();
+        };
+        
+        xhr.onerror = () => {
+             console.error("Upload failed for " + file.name);
+             if (onComplete) onComplete();
         };
         
         xhr.send(formData);
