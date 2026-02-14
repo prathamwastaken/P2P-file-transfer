@@ -30,6 +30,7 @@ function getPrimaryIP() {
 const PRIMARY_IP = getPrimaryIP();
 
 const webrtcRooms = {};
+const disconnectTimeouts = {};
 
 // --- Routes ---
 
@@ -52,6 +53,8 @@ app.get('/download', (req, res) => {
 
 // --- Socket.IO Logic (Signaling Only) ---
 io.on('connection', (socket) => {
+    console.log(`[${new Date().toLocaleTimeString()}] New connection: ${socket.id}`);
+
     socket.on('webrtc-create-room', () => {
         const roomCode = Math.floor(100000 + Math.random() * 900000).toString();
         webrtcRooms[roomCode] = [socket.id];
@@ -60,11 +63,25 @@ io.on('connection', (socket) => {
     });
 
     socket.on('webrtc-join-room', (roomCode) => {
-        if (webrtcRooms[roomCode] && webrtcRooms[roomCode].length < 2) {
-            webrtcRooms[roomCode].push(socket.id);
-            socket.join(roomCode);
-            socket.emit('room-joined', roomCode);
-            io.to(roomCode).emit('start-webrtc', webrtcRooms[roomCode]);
+        if (webrtcRooms[roomCode]) {
+            // Cancel cleanup if someone was reconnecting
+            if (disconnectTimeouts[roomCode]) {
+                clearTimeout(disconnectTimeouts[roomCode]);
+                delete disconnectTimeouts[roomCode];
+            }
+
+            if (webrtcRooms[roomCode].length < 2) {
+                if (!webrtcRooms[roomCode].includes(socket.id)) {
+                    webrtcRooms[roomCode].push(socket.id);
+                }
+                socket.join(roomCode);
+                socket.emit('room-joined', roomCode);
+                io.to(roomCode).emit('start-webrtc', webrtcRooms[roomCode]);
+            } else {
+                // Allow reconnection to the same room
+                socket.join(roomCode);
+                socket.emit('room-joined', roomCode);
+            }
         } else {
             socket.emit('room-not-found');
         }
@@ -78,9 +95,15 @@ io.on('connection', (socket) => {
         for (const roomCode in webrtcRooms) {
             const index = webrtcRooms[roomCode].indexOf(socket.id);
             if (index !== -1) {
-                webrtcRooms[roomCode].splice(index, 1);
-                io.to(roomCode).emit('peer-disconnected', socket.id);
-                if (webrtcRooms[roomCode].length === 0) delete webrtcRooms[roomCode];
+                // Don't clean up immediately (Mobile File Picker Grace Period)
+                disconnectTimeouts[roomCode] = setTimeout(() => {
+                    if (webrtcRooms[roomCode]) {
+                        webrtcRooms[roomCode].splice(index, 1);
+                        io.to(roomCode).emit('peer-disconnected', socket.id);
+                        if (webrtcRooms[roomCode].length === 0) delete webrtcRooms[roomCode];
+                    }
+                    delete disconnectTimeouts[roomCode];
+                }, 10000); // 10 second grace period
                 break;
             }
         }

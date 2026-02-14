@@ -318,3 +318,26 @@ input[type="text"]:focus {
     color: #00f260;
     text-shadow: 0 0 10px rgba(0, 242, 96, 0.5);
 }
+
+#cancel-transfer-btn {
+    background: #ff5252;
+    margin-top: 15px;
+    padding: 10px 25px;
+    border-radius: 12px;
+    border: none;
+    color: white;
+    cursor: pointer;
+    font-weight: 600;
+    transition: all 0.3s ease;
+    box-shadow: 0 4px 10px rgba(255, 82, 82, 0.2);
+}
+
+#cancel-transfer-btn:hover {
+    background: #ff3939;
+    transform: translateY(-2px);
+    box-shadow: 0 6px 15px rgba(255, 82, 82, 0.3);
+}
+
+#cancel-transfer-btn:active {
+    transform: translateY(0);
+}

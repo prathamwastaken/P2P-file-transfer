@@ -4,6 +4,9 @@ const socket = io();
 let peer = null;
 let currentRoom = null;
 let isTransferring = false;
+let fileQueue = []; 
+let signalBuffer = []; 
+let currentAckResolver = null; // Resolver for the handshake sync
 
 document.addEventListener("DOMContentLoaded", () => {
     // UI Elements
@@ -25,8 +28,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const clearLogsBtn = document.getElementById('clear-logs');
     const statusDot = document.getElementById('status-dot');
     const statusText = document.getElementById('status-text');
+    const cancelTransferBtn = document.getElementById('cancel-transfer-btn');
 
-    // --- Helper Functions (Scoped) ---
+    // --- Helper Functions ---
     function log(msg) {
         const time = new Date().toLocaleTimeString();
         statusLogDiv.innerHTML += `<div>[${time}] ${msg}</div>`;
@@ -59,7 +63,7 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     browseBtn.onclick = () => {
-        if (isTransferring) return alert('Please wait for current transfer to finish.');
+        if (isTransferring) return window.showGlassModal({ title: "Transfer in Progress", text: "Please wait for current batch to finish.", showCancel: false });
         fileInput.click();
     };
 
@@ -74,28 +78,18 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     };
 
-    fileInput.onchange = (e) => {
-        if (!isTransferring && e.target.files.length) handleFileSelect(e.target.files[0]);
+    cancelTransferBtn.onclick = () => {
+        window.showGlassModal({
+            title: "Cancel Batch",
+            text: "Are you sure you want to cancel the remaining files?",
+            yesText: "Stop Batch",
+            noText: "Continue",
+            onYes: () => handleCancelTransfer(true)
+        });
     };
 
-    // Paste Logic
-    pasteBtn.onclick = async () => {
-        if (isTransferring) return alert('Please wait...');
-        if (!peer || !peer.connected) return alert('Wait for peer connection!');
-        try {
-            const items = await navigator.clipboard.read();
-            for (const item of items) {
-                if (item.types.includes('image/png')) {
-                    const blob = await item.getType('image/png');
-                    handleFileSelect(new File([blob], `pasted_img_${Date.now()}.png`, { type: 'image/png' }));
-                    return;
-                } else if (item.types.includes('text/plain')) {
-                    const blob = await item.getType('text/plain');
-                    handleFileSelect(new File([blob], `pasted_text_${Date.now()}.txt`, { type: 'text/plain' }));
-                    return;
-                }
-            }
-        } catch (err) { handleManualPaste(); }
+    fileInput.onchange = (e) => {
+        if (e.target.files.length) handleFileSelect(Array.from(e.target.files));
     };
 
     // --- WebRTC Logic ---
@@ -105,66 +99,161 @@ document.addEventListener("DOMContentLoaded", () => {
         socket.emit('webrtc-join-room', roomCode);
     }
 
-    function handleFileSelect(file) {
-        if (!peer || !peer.connected) return alert('Connect a peer first!');
-        sendFile(file);
+    function handleFileSelect(files) {
+        if (!peer || !peer.connected) return window.showGlassModal({ title: "Not Connected", text: "Connect a peer first!", showCancel: false });
+        
+        fileQueue.push(...files);
+        if (!isTransferring) {
+            processNextInQueue();
+        } else {
+            log(`➕ Added ${files.length} file(s) to queue.`);
+        }
     }
 
-    async function sendFile(file) {
+    async function processNextInQueue() {
+        if (fileQueue.length === 0) {
+            isTransferring = false;
+            cancelTransferBtn.classList.add('hidden');
+            log("✨ Batch complete.");
+            return;
+        }
+
         isTransferring = true;
-        log(`⬆ Sending: ${file.name} (${formatBytes(file.size)})`);
-        peer.send(JSON.stringify({ type: 'file-start', fileName: file.name, fileType: file.type, fileSize: file.size }));
+        const file = fileQueue.shift();
+        const remaining = fileQueue.length;
+        const batchInfo = remaining > 0 ? ` (${remaining} remaining)` : "";
+        
+        await sendFile(file, batchInfo);
+        
+        // Brief pause to allow the event loop to clear
+        setTimeout(processNextInQueue, 100); 
+    }
 
-        const chunkSize = 256 * 1024;
-        let offset = 0;
-        let startTime = Date.now();
-        createProgressBar(`Sending ${file.name}`);
+    function handleCancelTransfer(initiatedLocally) {
+        if (!isTransferring) return;
+        isTransferring = false;
+        fileQueue = []; 
+        
+        if (currentAckResolver) {
+            currentAckResolver();
+            currentAckResolver = null;
+        }
 
-        const reader = new FileReader();
-        const readNext = () => reader.readAsArrayBuffer(file.slice(offset, offset + chunkSize));
+        if (initiatedLocally && peer && peer.connected) {
+            try { peer.send(JSON.stringify({ type: 'file-cancel' })); } catch(e){}
+        }
+        log(initiatedLocally ? "🚫 Batch cancelled by you." : "🚫 Batch cancelled by peer.");
+        
+        if (pCont) pCont.style.display = 'none';
+        const t = document.getElementById('progress-title');
+        if (t) t.style.display = 'none';
+        
+        cancelTransferBtn.classList.add('hidden');
+        document.getElementById('transfer-speed').textContent = '';
+    }
 
-        reader.onload = (e) => {
-            if (peer.destroyed) return;
-            const buffer = e.target.result;
+    async function sendFile(file, batchInfo) {
+        return new Promise(async (resolve) => {
+            if (!peer || !peer.connected || !peer._channel) { resolve(); return; }
             
-            // Backpressure
-            if (peer._channel.bufferedAmount > 8 * 1024 * 1024) {
-                setTimeout(() => { if (!peer.destroyed) sendChunk(); }, 10);
-            } else {
-                sendChunk();
+            cancelTransferBtn.classList.remove('hidden');
+            log(`⬆ Sending: ${file.name}${batchInfo}`);
+            
+            const channel = peer._channel;
+            channel.bufferedAmountLowThreshold = 128 * 1024; // 128KB threshold for smoother flow
+
+            const sendSignal = (obj) => {
+                if (channel.readyState === 'open') {
+                    try { peer.send(JSON.stringify(obj)); return true; } catch(e) { return false; }
+                }
+                return false;
+            };
+
+            // 1. Send Start Signal
+            if (!sendSignal({ type: 'file-start', fileName: file.name, fileType: file.type, fileSize: file.size })) {
+                resolve(); return;
             }
 
-            function sendChunk() {
-                peer.send(buffer);
-                offset += buffer.byteLength;
-                const duration = (Date.now() - startTime) / 1000;
-                document.getElementById('transfer-speed').textContent = `Speed: ${formatBytes(offset/duration)}/s`;
-                updateProgressBar(offset, file.size);
-                if (offset < file.size) readNext();
-                else {
-                    peer.send(JSON.stringify({ type: 'file-end', fileName: file.name }));
-                    log(`✅ Sent: ${file.name}`);
-                    isTransferring = false;
-                    resetProgressBar();
+            const chunkSize = 32 * 1024; // 32KB: Stable & efficient
+            let offset = 0;
+            let startTime = Date.now();
+            createProgressBar(`Sending: ${file.name}${batchInfo}`);
+
+            // 2. Send Chunks
+            while (offset < file.size && isTransferring && peer.connected) {
+                if (channel.bufferedAmount > channel.bufferedAmountLowThreshold * 2) {
+                    await new Promise(r => {
+                        channel.onbufferedamountlow = () => {
+                            channel.onbufferedamountlow = null;
+                            r();
+                        };
+                    });
+                }
+
+                if (channel.readyState !== 'open') break;
+
+                const slice = file.slice(offset, offset + chunkSize);
+                try {
+                    const buffer = await slice.arrayBuffer();
+                    peer.send(buffer);
+                    offset += buffer.byteLength;
+                    
+                    const duration = (Date.now() - startTime) / 1000;
+                    const speed = offset / duration;
+                    document.getElementById('transfer-speed').textContent = `Speed: ${formatBytes(speed)}/s`;
+                    updateProgressBar(offset, file.size);
+                } catch (err) {
+                    log(`❌ Send Error: ${err}`);
+                    break;
                 }
             }
-        };
-        readNext();
+
+            if (!isTransferring || !peer.connected) { resolve(); return; }
+
+            // 3. Send End Signal
+            sendSignal({ type: 'file-end', fileName: file.name });
+            log(`✅ Data sent for ${file.name}. Waiting for receiver...`);
+
+            // 4. Guaranteed Handshake (Wait for Receiver Ready)
+            const safetyTimeout = setTimeout(() => {
+                if (currentAckResolver === resolveAck) {
+                    log("⏳ Receiver timed out, continuing...");
+                    currentAckResolver = null;
+                    resolve();
+                }
+            }, 5000);
+
+            const resolveAck = () => {
+                clearTimeout(safetyTimeout);
+                log(`🏁 Receiver confirmed: ${file.name}`);
+                if (fileQueue.length === 0) resetProgressBar();
+                resolve();
+            };
+
+            currentAckResolver = resolveAck;
+        });
     }
 
     // --- Socket Handlers ---
 
     socket.on('room-created', (roomCode) => { log(`Room created: ${roomCode}`); setupRoomUI(roomCode); });
     socket.on('room-joined', (roomCode) => { log(`Joined room: ${roomCode}`); setupRoomUI(roomCode); });
-    socket.on('room-not-found', () => { log('Error: Room not found'); alert('Room not found'); });
+    socket.on('room-not-found', () => { window.showGlassModal({ title: "Error", text: "Room not found", showCancel: false }); });
     
     socket.on('start-webrtc', (users) => {
-        log(`Starting WebRTC...`);
+        log(`📡 Initializing WebRTC...`);
         if (peer) peer.destroy();
+        
         peer = new SimplePeer({
             initiator: users[0] === socket.id,
             trickle: true,
-            config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }
+            config: { iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' },
+                { urls: 'stun:stun2.l.google.com:19302' },
+                { urls: 'stun:stun3.l.google.com:19302' },
+                { urls: 'stun:stun.services.mozilla.com' }
+            ] }
         });
 
         peer.on('signal', data => {
@@ -172,44 +261,86 @@ document.addEventListener("DOMContentLoaded", () => {
             socket.emit('webrtc-signal', { to: recipient, data });
         });
 
-        peer.on('connect', () => { log('✅ Connected!'); updateStatusIndicator('connected'); });
-        peer.on('close', () => { log('Peer closed.'); updateStatusIndicator('disconnected'); });
-        peer.on('error', err => { log(`Error: ${err}`); updateStatusIndicator('error'); });
+        peer.on('connect', () => { 
+            log('✅ P2P Connected!'); 
+            updateStatusIndicator('connected');
+            if (peer._channel) peer._channel.bufferedAmountLowThreshold = 128 * 1024;
+        });
+        peer.on('close', () => { log('🚪 Peer closed.'); updateStatusIndicator('disconnected'); if(isTransferring) handleCancelTransfer(false); });
+        peer.on('error', err => { log(`❌ WebRTC Error: ${err}`); updateStatusIndicator('error'); });
 
         let incomingMeta = null;
         let chunks = [];
         let received = 0;
+        let receiveStartTime = 0;
 
         peer.on('data', data => {
             let msg = null;
             try { 
-                const text = new TextDecoder().decode(data);
-                if (text.startsWith('{')) msg = JSON.parse(text);
+                let text = null;
+                if (typeof data === 'string') text = data;
+                else {
+                    const uint8 = (data instanceof Uint8Array) ? data : new Uint8Array(data);
+                    if (uint8[0] === 123) text = new TextDecoder().decode(data);
+                }
+                if (text && text.startsWith('{')) msg = JSON.parse(text);
             } catch(e){}
 
-            if (msg && msg.type === 'file-start') {
-                incomingMeta = msg; chunks = []; received = 0;
-                log(`⬇ Receiving: ${msg.fileName}`);
-                createProgressBar(`Receiving ${msg.fileName}`);
-            } else if (msg && msg.type === 'file-end') {
-                saveFile(incomingMeta, chunks);
-                log(`✅ Received: ${incomingMeta.fileName}`);
-                isTransferring = false; resetProgressBar();
+            if (msg) {
+                if (msg.type === 'file-start') {
+                    isTransferring = true;
+                    cancelTransferBtn.classList.remove('hidden');
+                    incomingMeta = msg; chunks = []; received = 0;
+                    receiveStartTime = Date.now();
+                    log(`⬇ Receiving: ${msg.fileName}`);
+                    createProgressBar(`Receiving: ${msg.fileName}`);
+                } else if (msg.type === 'file-end') {
+                    saveFile(incomingMeta, chunks);
+                    log(`✅ Received: ${incomingMeta.fileName}`);
+                    // Immediate Acknowledgment to Sender
+                    try { peer.send(JSON.stringify({ type: 'file-ack' })); } catch(e){}
+                    incomingMeta = null; chunks = [];
+                    if (fileQueue.length === 0) resetProgressBar();
+                    document.getElementById('transfer-speed').textContent = '';
+                } else if (msg.type === 'file-ack') {
+                    if (currentAckResolver) {
+                        const res = currentAckResolver;
+                        currentAckResolver = null;
+                        res();
+                    }
+                } else if (msg.type === 'file-cancel') {
+                    handleCancelTransfer(false);
+                }
             } else {
+                if (!isTransferring) return;
                 chunks.push(data);
                 received += data.byteLength;
-                updateProgressBar(received, incomingMeta.fileSize);
+                const duration = (Date.now() - receiveStartTime) / 1000;
+                if (duration > 0) {
+                    const speed = received / duration;
+                    document.getElementById('transfer-speed').textContent = `Incoming: ${formatBytes(speed)}/s`;
+                }
+                updateProgressBar(received, incomingMeta ? incomingMeta.fileSize : 0);
             }
         });
+
+        if (signalBuffer.length > 0) {
+            signalBuffer.forEach(data => peer.signal(data));
+            signalBuffer = [];
+        }
     });
 
-    socket.on('webrtc-signal', data => { if (peer) peer.signal(data); });
+    socket.on('webrtc-signal', data => { 
+        if (peer) peer.signal(data); 
+        else signalBuffer.push(data);
+    });
+
     socket.on('peer-disconnected', () => { log('Peer disconnected.'); updateStatusIndicator('disconnected'); if(peer) peer.destroy(); peer=null; });
 
     // --- UI Logic ---
 
     function setupRoomUI(code) {
-        currentRoom = code; // Fixed variable name
+        currentRoom = code;
         roomCreationDiv.style.display = 'none';
         roomJoiningDiv.style.display = 'none';
         roomInfoDiv.style.display = 'block';
@@ -218,18 +349,14 @@ document.addEventListener("DOMContentLoaded", () => {
         updateStatusIndicator('waiting');
         qrCodeDiv.innerHTML = '';
         try {
-            // Use SERVER_IP for network accessibility
             const port = window.location.port;
             const protocol = window.location.protocol;
             const networkUrl = `${protocol}//${SERVER_IP}:${port}/web?room=${code}`;
-            
             const qr = qrcode(0, 'L');
             qr.addData(networkUrl);
             qr.make();
             qrCodeDiv.innerHTML = qr.createImgTag();
-        } catch (e) {
-            console.error("QR Gen Error:", e);
-        }
+        } catch (e) { console.error(e); }
     }
 
     let pBar = null;
@@ -243,55 +370,67 @@ document.addEventListener("DOMContentLoaded", () => {
             pCont.appendChild(pBar);
             fileTransferDiv.prepend(pCont); fileTransferDiv.prepend(t);
         }
-        document.getElementById('progress-title').textContent = label;
+        const title = document.getElementById('progress-title');
+        title.textContent = label;
+        title.style.display = 'block';
         pCont.style.display = 'block'; pBar.style.width = '0%';
     }
 
-    function updateProgressBar(cur, tot) { if(pBar) pBar.style.width = `${(cur/tot)*100}%`; }
-    function resetProgressBar() { if(pCont) setTimeout(() => pCont.style.display='none', 2000); }
+    function updateProgressBar(cur, tot) { if(pBar && tot > 0) pBar.style.width = `${(cur/tot)*100}%`; }
+    function resetProgressBar() { 
+        if(pCont) {
+            setTimeout(() => {
+                if (!isTransferring) {
+                    pCont.style.display='none';
+                    const t = document.getElementById('progress-title');
+                    if (t) t.style.display = 'none';
+                }
+            }, 2000);
+        }
+    }
 
     function saveFile(meta, data) {
+        if (!meta || !data.length) return;
         const url = URL.createObjectURL(new Blob(data, { type: meta.fileType }));
         const div = document.createElement('div'); div.className = 'download-item';
         div.innerHTML = `<span>${meta.fileName}</span><a href="${url}" download="${meta.fileName}" class="download-link">Download</a>`;
         document.getElementById('download-links').appendChild(div);
     }
 
-    function handleManualPaste() {
-        const modal = document.createElement('div');
-        modal.innerHTML = `
-            <div style="position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.8);display:flex;align-items:center;justify-content:center;z-index:9999;">
-                <div style="background:#222;padding:20px;border-radius:15px;text-align:center;color:white;width:300px;">
-                    <h3>Paste Here</h3>
-                    <div id="p-target" contenteditable="true" style="height:60px;background:#333;border:1px dashed #555;margin-bottom:15px;outline:none;padding:10px;"></div>
-                    <button id="p-done" style="background:#00c6ff;border:none;padding:10px 20px;border-radius:5px;cursor:pointer;">Done</button>
-                    <button id="p-cancel" style="background:transparent;border:1px solid #555;color:white;padding:10px 20px;border-radius:5px;margin-left:10px;">Cancel</button>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(modal);
-        const target = document.getElementById('p-target');
-        setTimeout(() => target.focus(), 100);
-
-        document.getElementById('p-cancel').onclick = () => modal.remove();
-        document.getElementById('p-done').onclick = () => {
-            const text = target.innerText.trim();
-            if(text) handleFileSelect(new File([new Blob([text])], `pasted_${Date.now()}.txt`));
-            modal.remove();
-        };
-        target.onpaste = (e) => {
-            const items = e.clipboardData.items;
-            for (let i=0; i<items.length; i++) {
-                if (items[i].type.includes("image")) {
-                    handleFileSelect(items[i].getAsFile());
-                    modal.remove(); e.preventDefault(); break;
-                }
-            }
-        };
-    }
-
-    // Auto-join from URL
     const params = new URLSearchParams(window.location.search);
     const r = params.get('room');
     if (r) { roomCodeInput.value = r; joinRoom(r); }
 });
+
+/* --- Global Glass Modal Implementation --- */
+(function() {
+    if (!document.getElementById('glass-modal')) {
+        const modalHtml = `
+            <div id="glass-modal" class="modal-overlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(8px); z-index: 9999; align-items: center; justify-content: center;">
+                <div class="modal" style="background: rgba(255, 255, 255, 0.1); backdrop-filter: blur(20px); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 24px; padding: 30px; width: 90%; max-width: 400px; color: white; text-align: center; box-shadow: 0 25px 50px rgba(0,0,0,0.5);">
+                    <div id="gm-title" style="font-size: 1.5rem; font-weight: bold; margin-bottom: 15px;">Notice</div>
+                    <div id="gm-text" style="font-size: 1rem; margin-bottom: 25px; opacity: 0.8; line-height: 1.5;">...</div>
+                    <div class="modal-actions" style="display: flex; gap: 15px; justify-content: center;">
+                        <button id="gm-btn-no" style="background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); color: white; padding: 10px 20px; border-radius: 12px; cursor: pointer;">Cancel</button>
+                        <button id="gm-btn-yes" style="background: linear-gradient(135deg, #ff5252 0%, #ff1744 100%); border: none; color: white; padding: 10px 20px; border-radius: 12px; cursor: pointer; font-weight: bold; box-shadow: 0 4px 15px rgba(255, 82, 82, 0.3);">OK</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.insertAdjacentHTML('beforeend', modalHtml);
+    }
+    const modalEl = document.getElementById('glass-modal');
+    const titleEl = document.getElementById('gm-title');
+    const textEl = document.getElementById('gm-text');
+    const btnYes = document.getElementById('gm-btn-yes');
+    const btnNo = document.getElementById('gm-btn-no');
+    let currentYesCallback = null;
+    let currentNoCallback = null;
+    btnYes.onclick = () => { modalEl.style.display = 'none'; if (currentYesCallback) currentYesCallback(); };
+    btnNo.onclick = () => { modalEl.style.display = 'none'; if (currentNoCallback) currentNoCallback(); };
+    window.showGlassModal = function({ title = "Notice", text = "", yesText = "OK", noText = "Cancel", onYes = null, onNo = null, showCancel = true }) {
+        currentYesCallback = onYes; currentNoCallback = onNo; titleEl.textContent = title; textEl.textContent = text;
+        btnYes.textContent = yesText; btnNo.textContent = noText; modalEl.style.display = 'flex';
+        btnNo.style.display = showCancel ? 'inline-block' : 'none';
+    };
+})();
