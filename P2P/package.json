@@ -1,5 +1,5 @@
 {
-  "name": "glass-p2p",
+  "name": "glass-p2p-local",
   "version": "1.0.0",
   "description": "High-Speed Glassy P2P File Transfer",
   "main": "server.js",
