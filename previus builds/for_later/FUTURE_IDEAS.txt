@@ -1,0 +1,25 @@
+# Future Development Ideas - WebRTC P2P Transfer
+
+1. TURN Server Integration (Connectivity)
+   - Guaranteed connectivity for mobile hotspots and strict networks.
+   - Use services like OpenRelay or Metered.ca.
+
+2. File Previews (UX)
+   - Show thumbnails for images/videos/PDFs before sending.
+   - Improve visual confirmation for users.
+
+3. Password Protected Rooms (Security)
+   - Add an optional password to room creation.
+   - Encrypt the password hash on the signaling server.
+
+4. In-App Chat (Communication)
+   - Send text messages alongside files.
+   - Simple chat log in the side panel.
+
+5. Dark Mode (UI)
+   - Simple toggle for visual comfort.
+   - Better integration with system preferences.
+
+6. Folder Support (Advanced)
+   - Recursively traverse and zip folders before sending.
+   - Preserve folder structure.

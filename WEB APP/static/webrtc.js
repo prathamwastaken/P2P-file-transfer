@@ -29,6 +29,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const statusDot = document.getElementById('status-dot');
     const statusText = document.getElementById('status-text');
     const cancelTransferBtn = document.getElementById('cancel-transfer-btn');
+    const zipBatchCheck = document.getElementById('zip-batch-check');
 
     // --- Helper Functions ---
     function log(msg) {
@@ -88,8 +89,8 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     };
 
-    fileInput.onchange = (e) => {
-        if (e.target.files.length) handleFileSelect(Array.from(e.target.files));
+    fileInput.onchange = async (e) => {
+        if (e.target.files.length) await handleFileSelect(Array.from(e.target.files));
     };
 
     // --- WebRTC Logic ---
@@ -99,14 +100,67 @@ document.addEventListener("DOMContentLoaded", () => {
         socket.emit('webrtc-join-room', roomCode);
     }
 
-    function handleFileSelect(files) {
+    async function handleFileSelect(files) {
         if (!peer || !peer.connected) return window.showGlassModal({ title: "Not Connected", text: "Connect a peer first!", showCancel: false });
         
-        fileQueue.push(...files);
-        if (!isTransferring) {
-            processNextInQueue();
+        const zipEnabled = document.getElementById('zip-batch-check')?.checked;
+
+        if (zipEnabled && files.length > 0) {
+            isTransferring = true;
+            cancelTransferBtn.classList.remove('hidden');
+            log(`📦 Zipping ${files.length} file(s)... Please wait.`);
+            const statusUpdate = document.getElementById('status-text');
+            const originalStatus = statusUpdate.textContent;
+            statusUpdate.textContent = "Compressing files...";
+
+            try {
+                const zipData = {};
+                for (const file of files) {
+                    if (!isTransferring) throw new Error("Cancelled");
+                    const buffer = await file.arrayBuffer();
+                    zipData[file.name] = new Uint8Array(buffer);
+                    // Yield to UI thread
+                    await new Promise(r => setTimeout(r, 0));
+                }
+                
+                if (typeof fflate !== 'undefined') {
+                    const zipped = await new Promise((resolve, reject) => {
+                        fflate.zip(zipData, (err, data) => {
+                            if (!isTransferring) reject(new Error("Cancelled"));
+                            else if (err) reject(err);
+                            else resolve(data);
+                        });
+                    });
+                    
+                    if (!isTransferring) throw new Error("Cancelled");
+                    const zipFile = new File([zipped], `batch_${Date.now()}.zip`, { type: 'application/zip' });
+                    fileQueue.push(zipFile);
+                    statusUpdate.textContent = "Peer Connected";
+                } else {
+                    throw new Error("fflate library not loaded");
+                }
+            } catch (err) {
+                statusUpdate.textContent = "Peer Connected";
+                if (err.message === "Cancelled") {
+                    log("🚫 Operation cancelled.");
+                    return;
+                }
+                log(`❌ Zip Error: ${err.message}`);
+                fileQueue.push(...files);
+            }
         } else {
-            log(`➕ Added ${files.length} file(s) to queue.`);
+            fileQueue.push(...files);
+        }
+
+        if (fileQueue.length > 0) {
+            // If we were zipping, we set isTransferring=true earlier.
+            // processNextInQueue handles the rest.
+            if (!isTransferring || zipEnabled) {
+                isTransferring = false; // Reset to let processNextInQueue take over properly
+                processNextInQueue();
+            } else {
+                log(`➕ Added to queue.`);
+            }
         }
     }
 
@@ -134,6 +188,12 @@ document.addEventListener("DOMContentLoaded", () => {
         isTransferring = false;
         fileQueue = []; 
         
+        // Reset compression status if stuck
+        const statusUpdate = document.getElementById('status-text');
+        if (statusUpdate && statusUpdate.textContent === "Compressing files...") {
+            statusUpdate.textContent = "Peer Connected";
+        }
+
         if (currentAckResolver) {
             currentAckResolver();
             currentAckResolver = null;
@@ -160,8 +220,6 @@ document.addEventListener("DOMContentLoaded", () => {
             log(`⬆ Sending: ${file.name}${batchInfo}`);
             
             const channel = peer._channel;
-            channel.bufferedAmountLowThreshold = 128 * 1024; // 128KB threshold for smoother flow
-
             const sendSignal = (obj) => {
                 if (channel.readyState === 'open') {
                     try { peer.send(JSON.stringify(obj)); return true; } catch(e) { return false; }
@@ -174,39 +232,56 @@ document.addEventListener("DOMContentLoaded", () => {
                 resolve(); return;
             }
 
-            const chunkSize = 32 * 1024; // 32KB: Stable & efficient
+            const chunkSize = 256 * 1024; // 256KB chunks
             let offset = 0;
             let startTime = Date.now();
+            let lastUiUpdate = 0;
+            
+            // Ancient Script Watermarks
+            const HIGH_WATER_MARK = 8 * 1024 * 1024; // 8MB safety ceiling
+            const LOW_WATER_MARK = 1 * 1024 * 1024;  // 1MB resume floor
+            
             createProgressBar(`Sending: ${file.name}${batchInfo}`);
 
-            // 2. Send Chunks
-            while (offset < file.size && isTransferring && peer.connected) {
-                if (channel.bufferedAmount > channel.bufferedAmountLowThreshold * 2) {
-                    await new Promise(r => {
-                        channel.onbufferedamountlow = () => {
-                            channel.onbufferedamountlow = null;
-                            r();
-                        };
-                    });
-                }
+            // 2. Optimized Send Loop
+            const processChunks = async () => {
+                while (offset < file.size && isTransferring && peer.connected) {
+                    // Ancient Backpressure: High/Low Water Mark with 1ms Pulse
+                    if (channel.bufferedAmount > HIGH_WATER_MARK) {
+                        await new Promise(r => {
+                            const checker = setInterval(() => {
+                                if (!peer.connected || channel.bufferedAmount < LOW_WATER_MARK) {
+                                    clearInterval(checker);
+                                    r();
+                                }
+                            }, 1);
+                        });
+                    }
 
-                if (channel.readyState !== 'open') break;
+                    if (channel.readyState !== 'open') break;
 
-                const slice = file.slice(offset, offset + chunkSize);
-                try {
-                    const buffer = await slice.arrayBuffer();
-                    peer.send(buffer);
-                    offset += buffer.byteLength;
-                    
-                    const duration = (Date.now() - startTime) / 1000;
-                    const speed = offset / duration;
-                    document.getElementById('transfer-speed').textContent = `Speed: ${formatBytes(speed)}/s`;
-                    updateProgressBar(offset, file.size);
-                } catch (err) {
-                    log(`❌ Send Error: ${err}`);
-                    break;
+                    try {
+                        const slice = file.slice(offset, offset + chunkSize);
+                        const buffer = await slice.arrayBuffer();
+                        peer.send(buffer);
+                        offset += buffer.byteLength;
+                        
+                        const now = Date.now();
+                        if (now - lastUiUpdate > 150) {
+                            const duration = (now - startTime) / 1000;
+                            const speed = offset / duration;
+                            document.getElementById('transfer-speed').textContent = `Speed: ${formatBytes(speed)}/s`;
+                            updateProgressBar(offset, file.size);
+                            lastUiUpdate = now;
+                        }
+                    } catch (err) {
+                        log(`❌ Send Error: ${err}`);
+                        break;
+                    }
                 }
-            }
+            };
+
+            await processChunks();
 
             if (!isTransferring || !peer.connected) { resolve(); return; }
 
@@ -214,7 +289,7 @@ document.addEventListener("DOMContentLoaded", () => {
             sendSignal({ type: 'file-end', fileName: file.name });
             log(`✅ Data sent for ${file.name}. Waiting for receiver...`);
 
-            // 4. Guaranteed Handshake (Wait for Receiver Ready)
+            // 4. Guaranteed Handshake
             const safetyTimeout = setTimeout(() => {
                 if (currentAckResolver === resolveAck) {
                     log("⏳ Receiver timed out, continuing...");
@@ -264,7 +339,7 @@ document.addEventListener("DOMContentLoaded", () => {
         peer.on('connect', () => { 
             log('✅ P2P Connected!'); 
             updateStatusIndicator('connected');
-            if (peer._channel) peer._channel.bufferedAmountLowThreshold = 128 * 1024;
+            if (peer._channel) peer._channel.bufferedAmountLowThreshold = 1024 * 1024;
         });
         peer.on('close', () => { log('🚪 Peer closed.'); updateStatusIndicator('disconnected'); if(isTransferring) handleCancelTransfer(false); });
         peer.on('error', err => { log(`❌ WebRTC Error: ${err}`); updateStatusIndicator('error'); });
@@ -273,20 +348,26 @@ document.addEventListener("DOMContentLoaded", () => {
         let chunks = [];
         let received = 0;
         let receiveStartTime = 0;
+        let lastIncomingUiUpdate = 0;
 
         peer.on('data', data => {
             let msg = null;
             try { 
-                let text = null;
-                if (typeof data === 'string') text = data;
-                else {
-                    const uint8 = (data instanceof Uint8Array) ? data : new Uint8Array(data);
-                    if (uint8[0] === 123) text = new TextDecoder().decode(data);
+                if (typeof data === 'string') {
+                    msg = JSON.parse(data);
+                } else {
+                    // Check if it's small enough to be a control message (signals are usually < 1KB)
+                    if (data.byteLength < 2048) {
+                        const uint8 = (data instanceof Uint8Array) ? data : new Uint8Array(data);
+                        if (uint8[0] === 123) { // Starts with '{'
+                            const text = new TextDecoder().decode(data);
+                            if (text.startsWith('{')) msg = JSON.parse(text);
+                        }
+                    }
                 }
-                if (text && text.startsWith('{')) msg = JSON.parse(text);
             } catch(e){}
 
-            if (msg) {
+            if (msg && msg.type) {
                 if (msg.type === 'file-start') {
                     isTransferring = true;
                     cancelTransferBtn.classList.remove('hidden');
@@ -294,33 +375,42 @@ document.addEventListener("DOMContentLoaded", () => {
                     receiveStartTime = Date.now();
                     log(`⬇ Receiving: ${msg.fileName}`);
                     createProgressBar(`Receiving: ${msg.fileName}`);
+                    return;
                 } else if (msg.type === 'file-end') {
                     saveFile(incomingMeta, chunks);
                     log(`✅ Received: ${incomingMeta.fileName}`);
-                    // Immediate Acknowledgment to Sender
                     try { peer.send(JSON.stringify({ type: 'file-ack' })); } catch(e){}
                     incomingMeta = null; chunks = [];
-                    if (fileQueue.length === 0) resetProgressBar();
+                    resetProgressBar(); // Clear UI immediately
                     document.getElementById('transfer-speed').textContent = '';
+                    return;
                 } else if (msg.type === 'file-ack') {
                     if (currentAckResolver) {
                         const res = currentAckResolver;
                         currentAckResolver = null;
                         res();
                     }
+                    return;
                 } else if (msg.type === 'file-cancel') {
                     handleCancelTransfer(false);
+                    return;
                 }
-            } else {
-                if (!isTransferring) return;
-                chunks.push(data);
-                received += data.byteLength;
-                const duration = (Date.now() - receiveStartTime) / 1000;
+            }
+
+            // Binary Chunk Handling
+            if (!isTransferring) return;
+            chunks.push(data);
+            received += (data.byteLength || data.size || 0);
+            
+            const now = Date.now();
+            if (now - lastIncomingUiUpdate > 150) { 
+                const duration = (now - receiveStartTime) / 1000;
                 if (duration > 0) {
                     const speed = received / duration;
                     document.getElementById('transfer-speed').textContent = `Incoming: ${formatBytes(speed)}/s`;
                 }
                 updateProgressBar(received, incomingMeta ? incomingMeta.fileSize : 0);
+                lastIncomingUiUpdate = now;
             }
         });
 
@@ -373,19 +463,23 @@ document.addEventListener("DOMContentLoaded", () => {
         const title = document.getElementById('progress-title');
         title.textContent = label;
         title.style.display = 'block';
-        pCont.style.display = 'block'; pBar.style.width = '0%';
+        pCont.style.display = 'block'; 
+        pBar.style.width = '0%';
     }
 
-    function updateProgressBar(cur, tot) { if(pBar && tot > 0) pBar.style.width = `${(cur/tot)*100}%`; }
+    function updateProgressBar(cur, tot) { 
+        if(pBar && tot > 0) {
+            const percent = (cur/tot)*100;
+            pBar.style.width = `${percent}%`; 
+        }
+    }
+
     function resetProgressBar() { 
         if(pCont) {
-            setTimeout(() => {
-                if (!isTransferring) {
-                    pCont.style.display='none';
-                    const t = document.getElementById('progress-title');
-                    if (t) t.style.display = 'none';
-                }
-            }, 2000);
+            const title = document.getElementById('progress-title');
+            pBar.style.width = '0%';
+            pCont.style.display='none';
+            if (title) title.style.display = 'none';
         }
     }
 

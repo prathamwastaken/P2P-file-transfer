@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Glass P2P - Scan</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.4/socket.io.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body>
+
+<div class="container">
+    <div style="position: absolute; top: 20px; left: 20px;">
+        <a href="/" style="text-decoration: none; color: rgba(255,255,255,0.6); font-size: 1.5rem;">←</a>
+    </div>
+    <h1>Glass P2P Transfer</h1>
+    <p style="opacity: 0.7;">High-Speed Local File Sharing</p>
+
+    <!-- QR Code (Host Only) -->
+    <div id="host-qr-container" style="display: none; margin: 20px auto;">
+        <div id="qrcode" style="padding: 10px; background: white; border-radius: 10px; display: inline-block;"></div>
+        <p style="font-size: 0.8rem; margin-top: 10px; opacity: 0.8;">Scan to Join</p>
+    </div>
+
+    <div class="scan-radar" id="radar-anim">
+        <div style="font-size: 2rem;">📡</div>
+    </div>
+
+    <div style="margin: 20px 0; padding: 15px; background: rgba(0,0,0,0.2); border-radius: 12px;">
+        <div style="font-size: 0.8rem; opacity: 0.6; text-transform: uppercase;">Your Device Address</div>
+        <div style="font-size: 1.5rem; font-family: monospace; font-weight: bold; color: #00c6ff;">
+            <%= client_ip %>
+        </div>
+    </div>
+
+    <h2>Nearby Devices</h2>
+    <div id="device-list" class="device-list">
+        <!-- Devices injected here -->
+        <div style="grid-column: 1/-1; opacity: 0.5; font-style: italic;">Scanning network...</div>
+    </div>
+
+    <div id="manual-connect" style="margin-top: 30px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,0.1);">
+        <p style="font-size: 0.9rem;">Don't see your peer?</p>
+        <button class="secondary" onclick="requestList()">Refresh List</button>
+    </div>
+</div>
+
+<script src="/static/script.js"></script>
+<script>
+    const socket = io();
+    const myIp = "<%= client_ip %>";
+    const serverIp = "<%= server_ip %>";
+    const deviceListEl = document.getElementById('device-list');
+    
+    // Check if Host (localhost/127.0.0.1)
+    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+        document.getElementById('host-qr-container').style.display = 'block';
+        document.getElementById('radar-anim').style.display = 'none'; // Hide radar on host to save space
+        
+        // Generate QR for the Network IP
+        const networkUrl = `${window.location.protocol}//${serverIp}:${window.location.port}`;
+        
+        new QRCode(document.getElementById("qrcode"), {
+            text: networkUrl,
+            width: 128,
+            height: 128,
+            colorDark : "#000000",
+            colorLight : "#ffffff",
+            correctLevel : QRCode.CorrectLevel.H
+        });
+    }
+
+    // 1. Join network
+    socket.on('connect', () => {
+        console.log("Connected to signal server");
+        const myName = localStorage.getItem('glass_username') || "Anonymous";
+        // Send Activity AND Username
+        socket.emit('update_activity', { activity: 'Scanning P2P', username: myName });
+        socket.emit('request_device_list');
+    });
+
+    // 2. Listen for device updates
+    socket.on('update_device_list', (devices) => {
+        renderDevices(devices);
+    });
+
+    function requestList() {
+        socket.emit('request_device_list');
+    }
+
+    function renderDevices(devices) {
+        deviceListEl.innerHTML = '';
+        
+        // Filter logic:
+        // 1. Not me
+        // 2. Activity is 'Scanning P2P' (Available)
+        // 3. Status is 'available' (Not in a room)
+        const others = devices.filter(d => 
+            d.ip !== myIp && 
+            d.activity === 'Scanning P2P' &&
+            d.status === 'available'
+        );
+
+        if (others.length === 0) {
+            deviceListEl.innerHTML = '<div style="grid-column: 1/-1; opacity: 0.5;">No other available devices found.<br>Ask them to open "Direct P2P".</div>';
+            return;
+        }
+
+        others.forEach(device => {
+            const card = document.createElement('div');
+            card.className = 'device-card';
+            card.onclick = () => initiateConnection(device.sid);
+            
+            card.innerHTML = `
+                <div class="device-icon">💻</div>
+                <div style="font-weight: bold; font-size: 1.1rem; margin-bottom: 5px;">${device.username || 'Device'}</div>
+                <div class="device-ip">${device.ip}</div>
+                <div style="font-size: 0.7rem; color: #00f260; margin-top: 5px;">${device.status}</div>
+            `;
+            deviceListEl.appendChild(card);
+        });
+    }
+
+    // 3. Connection Logic
+    function initiateConnection(targetSid) {
+        // Send request to server
+        socket.emit('request_connection', { target_sid: targetSid });
+        document.body.style.cursor = 'wait';
+    }
+
+    // 4. Handle Incoming Request (The other side)
+    socket.on('connection_requested', (data) => {
+        window.showGlassModal({
+            title: "Connection Request",
+            text: `Accept connection from ${data.requester_ip}?`,
+            yesText: "Accept",
+            onYes: () => {
+                socket.emit('accept_connection', { requester_sid: data.requester_sid });
+            },
+            onNo: () => {
+                // socket.emit('reject_connection', ...);
+            }
+        });
+    });
+
+    // 5. Unified Redirect (Both sides)
+    socket.on('redirect_to_room', (data) => {
+        window.location.href = `/index?room=${data.room}`;
+    });
+
+    socket.on('connection_error', (data) => {
+        window.showGlassModal({
+            title: "Error",
+            text: data.message,
+            showCancel: false
+        });
+        document.body.style.cursor = 'default';
+    });
+</script>
+
+</body>
+</html>

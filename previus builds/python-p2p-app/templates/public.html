@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Public Share</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.4/socket.io.js"></script>
+</head>
+<body>
+
+<div class="container">
+    <div style="position: absolute; top: 20px; left: 20px;">
+        <a href="/" style="text-decoration: none; color: rgba(255,255,255,0.6); font-size: 1.5rem;">←</a>
+    </div>
+    
+    <h1>Public Share</h1>
+    <p style="opacity: 0.7;">Broadcast files to the entire network</p>
+
+    <!-- Upload Area -->
+    <div id="drop-area">
+        <div style="font-size: 3rem; margin-bottom: 10px;">📡</div>
+        <p>Drag & Drop to Broadcast</p>
+        <input type="file" id="file-input" multiple>
+        
+        <!-- Queue List -->
+        <div id="queue-list" style="text-align: left; margin: 15px 0; max-height: 150px; overflow-y: auto;"></div>
+
+        <div id="progress-container" style="display: none;">
+            <div id="progress-bar"></div>
+        </div>
+        <div id="upload-status" style="margin-top: 10px; font-size: 0.9rem; opacity: 0.8; font-family: monospace; color: #00f260;"></div>
+    </div>
+
+    <div style="display: flex; gap: 10px; justify-content: center; margin-top: 15px;">
+        <button id="paste-btn" class="secondary" style="display: flex; align-items: center; gap: 5px;">
+            <span>📋</span> Paste Clipboard
+        </button>
+        <button id="upload-btn" disabled>Upload</button>
+    </div>
+
+    <!-- Public Files List -->
+    <h3 style="text-align: left; margin-top: 40px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 10px;">
+        Available Files
+    </h3>
+    <div id="public-list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px; margin-top: 20px;">
+        <% files.forEach(function(file) { %>
+            <div class="file-card" data-filename="<%= file %>">
+                <div style="font-size: 2rem; margin-bottom: 10px;">📄</div>
+                <div class="file-name" title="<%= file %>"><%= file %></div>
+                <div style="font-size: 0.7rem; opacity: 0.6; margin-top: 5px;">File</div>
+                <div style="display: flex; gap: 10px; margin-top: 15px; justify-content: center;">
+                    <a href="/public/download/<%= file %>" class="btn-download" download>Download</a>
+                    <button class="btn-small danger" onclick="deletePublicFile('<%= file %>')">×</button>
+                </div>
+            </div>
+        <% }); %>
+    </div>
+
+    <!-- Toast Container -->
+    <div id="toast-container" class="toast-container"></div>
+</div>
+
+<style>
+    .file-card {
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        padding: 20px;
+        border-radius: 16px;
+        text-align: center;
+        transition: all 0.3s;
+    }
+    .file-card:hover {
+        background: rgba(255, 255, 255, 0.1);
+        transform: translateY(-5px);
+        border-color: #00c6ff;
+    }
+    .file-name {
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 0.9rem;
+    }
+    .btn-small {
+        background: rgba(255, 255, 255, 0.1);
+        border: none;
+        color: white;
+        width: 35px;
+        height: 35px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        text-decoration: none;
+        transition: background 0.2s;
+    }
+    .btn-small:hover { background: rgba(255, 255, 255, 0.3); }
+    .btn-small.danger:hover { background: rgba(255, 82, 82, 0.6); }
+    .btn-download {
+        background: #00c6ff;
+        border: none;
+        color: white;
+        padding: 8px 15px;
+        border-radius: 8px;
+        cursor: pointer;
+        text-decoration: none;
+        font-size: 0.8rem;
+        font-weight: 600;
+        transition: all 0.2s;
+    }
+    .btn-download:hover { background: #0072ff; transform: translateY(-2px); }
+    
+    .queue-item {
+        background: rgba(255,255,255,0.1);
+        padding: 5px 10px;
+        border-radius: 5px;
+        margin-bottom: 5px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.9rem;
+    }
+</style>
+
+<script src="/static/script.js"></script>
+<script>
+    const socket = io();
+    const dropArea = document.getElementById('drop-area');
+    const fileInput = document.getElementById('file-input');
+    const publicList = document.getElementById('public-list');
+    const progressBar = document.getElementById('progress-bar');
+    const progressContainer = document.getElementById('progress-container');
+    const uploadStatus = document.getElementById('upload-status');
+    const toastContainer = document.getElementById('toast-container');
+    const queueList = document.getElementById('queue-list');
+    const uploadBtn = document.getElementById('upload-btn');
+    const pasteBtn = document.getElementById('paste-btn');
+
+    let selectedFiles = [];
+
+    // Identity
+    const myName = localStorage.getItem('glass_username') || "Anonymous";
+
+    // Report Activity
+    socket.on('connect', () => {
+        socket.emit('update_activity', { activity: 'Public Share', username: myName });
+    });
+
+    // Toast Helper
+    function showToast(message, type = 'info') {
+        const toast = document.createElement('div');
+        toast.className = `toast ${type}`;
+        toast.innerText = message;
+        toastContainer.appendChild(toast);
+        
+        // Remove after 3s
+        setTimeout(() => {
+            toast.style.animation = 'fadeOut 0.3s ease-out forwards';
+            setTimeout(() => toast.remove(), 300);
+        }, 3000);
+    }
+
+    // Drag & Drop
+    dropArea.addEventListener('click', (e) => {
+        if(e.target !== fileInput && e.target.tagName !== 'BUTTON') fileInput.click();
+    });
+    dropArea.addEventListener('dragover', (e) => { e.preventDefault(); dropArea.classList.add('highlight'); });
+    dropArea.addEventListener('dragleave', () => dropArea.classList.remove('highlight'));
+    dropArea.addEventListener('drop', (e) => { e.preventDefault(); dropArea.classList.remove('highlight'); handleFiles(e.dataTransfer.files); });
+    fileInput.addEventListener('change', () => handleFiles(fileInput.files));
+
+    // Handle Paste Button
+    pasteBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        try {
+            const items = await navigator.clipboard.read();
+            const pastedFiles = [];
+            for (const item of items) {
+                if (item.types.includes('image/png')) {
+                    const blob = await item.getType('image/png');
+                    pastedFiles.push(new File([blob], `pasted_image_${Date.now()}.png`, { type: 'image/png' }));
+                } else if (item.types.includes('text/plain')) {
+                    const blob = await item.getType('text/plain');
+                    pastedFiles.push(new File([blob], `pasted_text_${Date.now()}.txt`, { type: 'text/plain' }));
+                }
+            }
+            if (pastedFiles.length > 0) handleFiles(pastedFiles);
+            else window.showGlassModal({title: "Empty", text: "Clipboard is empty or format not supported."});
+        } catch (err) {
+            console.warn("Clipboard API failed, trying manual paste:", err);
+            handleManualPaste();
+        }
+    });
+
+    function handleManualPaste() {
+        const existingPasteModal = document.getElementById('paste-modal');
+        if (existingPasteModal) existingPasteModal.remove();
+
+        const modalHtml = `
+            <div id="paste-modal" class="modal-overlay" style="display: flex; align-items: center; justify-content: center;">
+                <div class="modal" style="background: rgba(0, 0, 0, 0.85); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 16px; padding: 25px; width: 90%; max-width: 400px; color: white; text-align: center;">
+                    <div style="font-size: 1.2rem; font-weight: bold; margin-bottom: 15px;">Paste Content</div>
+                    <div style="margin-bottom: 15px; opacity: 0.8; font-size: 0.9rem;">
+                        Tap box & paste, or select a file.
+                    </div>
+                    
+                    <div id="paste-target" contenteditable="true" style="width: 100%; height: 80px; background: rgba(255,255,255,0.1); border: 2px dashed rgba(255,255,255,0.3); border-radius: 8px; display: flex; align-items: center; justify-content: center; outline: none; overflow: hidden; box-sizing: border-box; margin-bottom: 15px; color: white; text-align: left; padding: 10px;"></div>
+
+                    <input type="file" id="manual-file-input" style="display: none;">
+                    
+                    <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+                        <button id="manual-done-btn" class="primary" style="padding: 8px 15px; font-size: 0.9rem;">✅ Done</button>
+                        <button id="manual-select-btn" class="secondary" style="padding: 8px 15px; font-size: 0.9rem;">📂 Select File</button>
+                        <button id="close-paste-modal" class="secondary" style="padding: 8px 15px; font-size: 0.9rem;">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.insertAdjacentHTML('beforeend', modalHtml);
+
+        const modal = document.getElementById('paste-modal');
+        const target = document.getElementById('paste-target');
+        const closeBtn = document.getElementById('close-paste-modal');
+        const selectBtn = document.getElementById('manual-select-btn');
+        const doneBtn = document.getElementById('manual-done-btn');
+        const fileInput = document.getElementById('manual-file-input');
+
+        setTimeout(() => target.focus(), 100);
+
+        closeBtn.onclick = () => modal.remove();
+        modal.onclick = (e) => { if(e.target === modal) modal.remove(); };
+
+        // Handle File Selection Fallback
+        selectBtn.onclick = () => fileInput.click();
+        fileInput.onchange = () => {
+            if (fileInput.files.length > 0) {
+                handleFiles(fileInput.files);
+                modal.remove();
+            }
+        };
+
+        // Handle Manual Text Entry
+        doneBtn.onclick = () => {
+            const text = target.innerText.trim();
+            if (text) {
+                const blob = new Blob([text], { type: "text/plain" });
+                handleFiles([new File([blob], `pasted_text_${Date.now()}.txt`, { type: "text/plain" })]);
+                modal.remove();
+            } else {
+                modal.remove();
+            }
+        };
+
+        target.addEventListener('paste', (e) => {
+            // Allow default for text so it appears in the box
+            const items = e.clipboardData.items;
+            const files = [];
+            let hasFiles = false;
+
+            for (let i = 0; i < items.length; i++) {
+                if (items[i].type.indexOf("image") !== -1) {
+                    hasFiles = true;
+                    const blob = items[i].getAsFile();
+                    files.push(new File([blob], `pasted_image_${Date.now()}.png`, { type: items[i].type }));
+                }
+            }
+
+            if (hasFiles) {
+                e.preventDefault(); // Stop image binary from trying to render
+                handleFiles(files);
+                modal.remove();
+            }
+        });
+    }
+
+    // Handle Upload Button
+    uploadBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (selectedFiles.length === 0) return;
+        
+        // Disable button
+        uploadBtn.disabled = true;
+        uploadBtn.textContent = "Uploading...";
+        
+        // Upload sequentially
+        let promiseChain = Promise.resolve();
+        
+        selectedFiles.forEach(file => {
+            promiseChain = promiseChain.then(() => new Promise(resolve => {
+                uploadFile(file, resolve);
+            }));
+        });
+        
+        promiseChain.then(() => {
+            // All done
+            selectedFiles = [];
+            renderQueue();
+            uploadBtn.disabled = true;
+            uploadBtn.textContent = "Upload";
+            progressContainer.style.display = 'none';
+            uploadStatus.textContent = "All files uploaded!";
+            setTimeout(() => { uploadStatus.textContent = ""; }, 2000);
+        });
+    });
+
+    function handleFiles(files) {
+        Array.from(files).forEach(file => {
+            selectedFiles.push(file);
+        });
+        renderQueue();
+    }
+
+    function renderQueue() {
+        queueList.innerHTML = '';
+        selectedFiles.forEach((file, index) => {
+            const div = document.createElement('div');
+            div.className = 'queue-item';
+            div.innerHTML = `
+                <span>${file.name}</span>
+                <button class="btn-small danger" style="width:20px; height:20px; font-size:12px;" onclick="removeQueueItem(${index})">×</button>
+            `;
+            queueList.appendChild(div);
+        });
+        
+        // Enable upload button if files exist
+        uploadBtn.disabled = selectedFiles.length === 0;
+    }
+    
+    // Expose for onclick
+    window.removeQueueItem = function(index) {
+        selectedFiles.splice(index, 1);
+        renderQueue();
+    }
+
+    function formatSpeed(bytesPerSec) {
+        if (bytesPerSec === 0) return "0 MB/s";
+        const units = ["B/s", "KB/s", "MB/s", "GB/s"];
+        const i = Math.floor(Math.log(bytesPerSec) / Math.log(1024));
+        return (bytesPerSec / Math.pow(1024, i)).toFixed(1) + " " + units[i];
+    }
+
+    function uploadFile(file, onComplete) {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('uploader', myName); // Send Identity
+        
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/public/upload', true);
+        
+        let lastLoaded = 0;
+        let lastTime = Date.now();
+
+        xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable) {
+                progressContainer.style.display = 'block';
+                const percent = (e.loaded / e.total) * 100;
+                progressBar.style.width = percent + '%';
+                
+                // Speed Calc
+                const now = Date.now();
+                const diffTime = now - lastTime;
+                if (diffTime >= 500) {
+                    const diffLoaded = e.loaded - lastLoaded;
+                    const speedBytesPerSec = (diffLoaded / diffTime) * 1000;
+                    const speedText = formatSpeed(speedBytesPerSec);
+                    
+                    uploadStatus.textContent = `Uploading ${file.name}... ${Math.round(percent)}% - ${speedText}`;
+                    
+                    lastLoaded = e.loaded;
+                    lastTime = now;
+                }
+            }
+        };
+        
+        xhr.onload = () => {
+            if (onComplete) onComplete();
+        };
+        
+        xhr.onerror = () => {
+             console.error("Upload failed for " + file.name);
+             if (onComplete) onComplete();
+        };
+        
+        xhr.send(formData);
+    }
+
+    window.deletePublicFile = function(filename) {
+        window.showGlassModal({
+            title: "Delete File",
+            text: "Are you sure you want to delete this public file?",
+            yesText: "Delete",
+            onYes: () => {
+                fetch(`/public/delete/${filename}?requester=${encodeURIComponent(myName)}`, { method: 'DELETE' })
+                    .then(res => res.json())
+                    .then(data => {
+                        if(data.error) window.showGlassModal({title: "Error", text: data.error, showCancel: false});
+                    });
+            }
+        });
+    }
+
+    // Live Updates
+    socket.on('public_file_added', (data) => {
+        showToast(`${data.uploader || 'Someone'} uploaded ${data.filename}`, 'success');
+
+        const div = document.createElement('div');
+        div.className = 'file-card';
+        div.setAttribute('data-filename', data.filename);
+        div.innerHTML = `
+            <div style="font-size: 2rem; margin-bottom: 10px;">📄</div>
+            <div class="file-name" title="${data.filename}">${data.filename}</div>
+            <div style="font-size: 0.7rem; opacity: 0.6; margin-top: 5px;">${data.uploader || 'Unknown'}</div>
+            <div style="display: flex; gap: 10px; margin-top: 15px; justify-content: center;">
+                <a href="/public/download/${data.filename}" class="btn-download" download>Download</a>
+                <button class="btn-small danger" onclick="deletePublicFile('${data.filename}')">×</button>
+            </div>
+        `;
+        publicList.appendChild(div);
+    });
+
+    socket.on('public_file_deleted', (data) => {
+        showToast(`${data.filename} deleted by ${data.deleter || 'Someone'}`, 'error');
+        const card = document.querySelector(`.file-card[data-filename="${data.filename}"]`);
+        if (card) card.remove();
+    });
+
+    socket.on('public_files_cleared', () => {
+        showToast("All public files purged by Admin", 'error');
+        publicList.innerHTML = '';
+    });
+</script>
+
+</body>
+</html>

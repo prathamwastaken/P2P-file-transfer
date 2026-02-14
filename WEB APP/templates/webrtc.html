@@ -36,9 +36,13 @@
             <div id="drop-area" class="file-drop-area">
                 <p>Drag & Drop files here or</p>
                 <input type="file" id="file-input" class="hidden" multiple>
-                <div style="display: flex; gap: 10px; justify-content: center;">
+                <div style="display: flex; gap: 10px; justify-content: center; margin-bottom: 15px;">
                     <button id="browse-btn">Browse Files</button>
                     <button id="paste-btn" style="background: rgba(255,255,255,0.15);">Paste</button>
+                </div>
+                <div style="display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 0.9rem; opacity: 0.8;">
+                    <input type="checkbox" id="zip-batch-check" style="width: 16px; height: 16px; cursor: pointer;">
+                    <label for="zip-batch-check" style="cursor: pointer;">Zip batch (best for folders/many small files)</label>
                 </div>
             </div>
             <div id="transfer-speed"></div>
@@ -64,6 +68,7 @@
     <script src="/socket.io/socket.io.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/simple-peer@9.11.1/simplepeer.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+    <script src="https://unpkg.com/fflate"></script>
     <script src="/static/webrtc.js"></script>
 </body>
 </html>

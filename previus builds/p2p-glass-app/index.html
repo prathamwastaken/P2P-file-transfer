@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Glass P2P</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Custom Title Bar -->
+    <div class="title-bar">
+        <div class="title">Glass P2P Transfer</div>
+        <div class="controls">
+            <div id="minimize-btn" class="control-btn minimize"></div>
+            <div id="close-btn" class="control-btn close"></div>
+        </div>
+    </div>
+
+    <div class="container">
+        <h1>Share Files Instantly</h1>
+        
+        <div class="device-discovery">
+            <div class="section-title">Nearby Devices</div>
+            <div id="device-list" class="device-list">
+                <div class="searching-text">Searching for devices...</div>
+            </div>
+        </div>
+
+        <div id="drop-area" class="file-drop-area">
+            <div class="drop-icon">📂</div>
+            <p>Drag & Drop files or click to browse</p>
+            <input type="file" id="file-input" multiple style="display:none">
+        </div>
+
+        <div id="active-transfers">
+            <!-- Progress bars will appear here -->
+        </div>
+
+        <div id="transfer-speed"></div>
+    </div>
+
+    <div class="status-log-container">
+        <div class="log-header">
+            <span>System Activity</span>
+            <button id="clear-logs">Clear</button>
+        </div>
+        <div id="status-log" class="status-log"></div>
+    </div>
+
+    <script src="renderer.js"></script>
+</body>
+</html>

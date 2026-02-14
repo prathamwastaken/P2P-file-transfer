@@ -1,0 +1,33 @@
+{
+  "name": "glass-p2p",
+  "version": "1.0.0",
+  "description": "High-Speed Glassy P2P File Transfer",
+  "main": "server.js",
+  "bin": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "build": "pkg . --targets node18-win-x64 --output \"file transfer.exe\"",
+    "build-linux": "pkg . --targets node18-linux-x64 --output glass-p2p-linux",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "pkg": {
+    "assets": [
+      "static/**/*",
+      "templates/**/*"
+    ]
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "ejs": "^4.0.1",
+    "express": "^5.2.1",
+    "ip": "^2.0.1",
+    "multer": "^2.0.2",
+    "socket.io": "^4.8.3"
+  },
+  "devDependencies": {
+    "pkg": "^5.8.1"
+  }
+}

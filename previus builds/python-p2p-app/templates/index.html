@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Glass P2P - Transfer</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.4/socket.io.js"></script>
+</head>
+<body>
+
+<div class="container">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+        <h2>File Transfer</h2>
+        <button id="disconnect-btn" class="danger" style="padding: 8px 16px; font-size: 0.9rem;">Disconnect</button>
+    </div>
+
+    <!-- Upload Section -->
+    <div id="drop-area">
+        <div style="font-size: 3rem; margin-bottom: 10px;">📂</div>
+        <p>Drag & Drop files here or click to browse</p>
+        <input type="file" id="file-input" multiple>
+        
+        <ul id="file-list" style="text-align: left; margin-top: 20px;"></ul>
+
+        <div id="progress-container" style="display: none;">
+            <div id="progress-bar"></div>
+        </div>
+        <div id="upload-status" style="margin-top: 10px; font-size: 0.9rem; opacity: 0.8;"></div>
+    </div>
+
+    <div style="display: flex; gap: 10px; justify-content: center;">
+        <button id="paste-btn" class="secondary" style="display: flex; align-items: center; gap: 5px;">
+            <span>📋</span> Paste
+        </button>
+        <button id="upload-btn" disabled>Start Upload</button>
+        <button id="cancel-btn" class="danger" style="display: none;">Cancel</button>
+    </div>
+
+    <!-- Incoming File Status -->
+    <div id="incoming-container" style="display: none; margin-top: 20px; background: rgba(255,255,255,0.05); padding: 15px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.1);">
+        <div style="font-size: 0.9rem; margin-bottom: 5px; opacity: 0.8;">⬇ Incoming File...</div>
+        <div style="font-weight: bold; font-size: 1.1rem; color: #00c6ff;" id="incoming-filename"></div>
+        <div style="margin-top: 5px; font-family: monospace; color: #00f260;" id="incoming-speed"></div>
+        <button id="incoming-cancel-btn" class="danger" style="margin-top: 10px; padding: 4px 12px; font-size: 0.8rem;">Cancel</button>
+    </div>
+    
+    <!-- File List -->
+    
+    <!-- File List -->
+    <h3 style="text-align: left; margin-top: 30px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 10px;">
+        Shared Files
+    </h3>
+    <ul id="download-list">
+        <% files.forEach(function(file) { %>
+            <li class="file-item" data-filename="<%= file %>">
+                <a href="/downloads/<%= roomId %>/<%= file %>" download>📄 <%= file %></a>
+                <button class="danger" style="padding: 5px 10px; font-size: 0.8rem;" onclick="deleteFile('<%= file %>')">Delete</button>
+            </li>
+        <% }); %>
+    </ul>
+
+    <div id="connection-status">Connected via High-Speed Link</div>
+
+    <!-- Reconnect Overlay -->
+    <div id="reconnect-overlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 1000; flex-direction: column; align-items: center; justify-content: center; backdrop-filter: blur(5px);">
+        <div style="font-size: 3rem; margin-bottom: 20px;">⚠️</div>
+        <h2>Connection Lost</h2>
+        <p>Partner disconnected. Waiting for reconnection...</p>
+        <div id="countdown" style="font-size: 2rem; font-weight: bold; color: #ff5252; margin-top: 10px;">10</div>
+        <button class="secondary" style="margin-top: 20px;" onclick="window.location.href='/'">Cancel</button>
+    </div>
+</div>
+
+<!-- Custom Modal is now injected by script.js -->
+
+<script src="/static/script.js"></script>
+<script>
+    const socket = io();
+    window.socket = socket; // Make global for script.js
+    
+    // Get Room ID globally
+    const urlParams = new URLSearchParams(window.location.search);
+    const currentRoom = urlParams.get('room');
+
+    const disconnectBtn = document.getElementById('disconnect-btn');
+    const downloadList = document.getElementById('download-list');
+    const reconnectOverlay = document.getElementById('reconnect-overlay');
+    const countdownEl = document.getElementById('countdown');
+    let reconnectTimer = null;
+
+    // --- Socket Events ---
+    socket.on('connect', () => {
+        console.log("Connected to transfer room");
+        const myName = localStorage.getItem('glass_username') || "Anonymous";
+        socket.emit('update_activity', { activity: 'Transferring', username: myName });
+        
+        // Join the room specified in URL
+        const urlParams = new URLSearchParams(window.location.search);
+        const roomId = urlParams.get('room');
+        
+        if (roomId) {
+            console.log("Joining room:", roomId);
+            socket.emit('join_transfer_room', { room: roomId });
+        } else {
+            window.showGlassModal({
+                title: "Error",
+                text: "No room specified. Returning to scan.",
+                showCancel: false,
+                onYes: () => window.location.href = '/p2p'
+            });
+        }
+    });
+    
+    // Peer is here/back
+    socket.on('peer_connected', () => {
+        console.log("Peer connected/restored!");
+        if (reconnectOverlay.style.display === 'flex') {
+            clearInterval(reconnectTimer);
+            reconnectOverlay.style.display = 'none';
+        }
+    });
+
+    socket.on('peer_disconnected_temp', () => {
+        showReconnectOverlay();
+    });
+    
+    // Force hide incoming UI if peer cancels (Redundant safety check)
+    socket.on('peer_upload_cancelled', () => {
+        const incContainer = document.getElementById('incoming-container');
+        if (incContainer) incContainer.style.display = 'none';
+    });
+    
+    socket.on('session_ended', () => {
+        downloadList.innerHTML = ''; // Clear ghost files
+        window.showGlassModal({
+            title: "Session Ended",
+            text: "The partner has disconnected.",
+            showCancel: false,
+            onYes: () => window.location.href = '/p2p'
+        });
+    });
+    
+    function showReconnectOverlay() {
+        reconnectOverlay.style.display = 'flex';
+        let timeLeft = 10;
+        countdownEl.innerText = timeLeft;
+        
+        reconnectTimer = setInterval(() => {
+            timeLeft--;
+            countdownEl.innerText = timeLeft;
+            if (timeLeft <= 0) {
+                clearInterval(reconnectTimer);
+                window.location.href = '/p2p';
+            }
+        }, 1000);
+    }
+
+    window.addFileToList = function(filename) {
+        // Prevent duplicates
+        if (document.querySelector(`.file-item[data-filename="${CSS.escape(filename)}"]`)) return;
+
+        const li = document.createElement('li');
+        li.className = 'file-item';
+        li.setAttribute('data-filename', filename);
+        li.innerHTML = `
+            <a href="/downloads/${currentRoom}/${filename}" download>📄 ${filename}</a>
+            <button class="danger" style="padding: 5px 10px; font-size: 0.8rem;" onclick="deleteFile('${filename}')">Delete</button>
+        `;
+        downloadList.appendChild(li);
+    };
+
+    socket.on('file_uploaded', (data) => {
+        console.log("File uploaded event received:", data);
+        window.addFileToList(data.filename);
+    });
+
+    socket.on('file_deleted', (data) => {
+        // Use robust attribute selector
+        // Note: Filenames with quotes might break selector, but for standard files it's fine.
+        // For production, escape CSS selector.
+        const item = document.querySelector(`.file-item[data-filename="${CSS.escape(data.filename)}"]`);
+        if (item) {
+            item.remove();
+        } else {
+            // Fallback for older items or if selector fails
+            const links = downloadList.querySelectorAll('a');
+            links.forEach(link => {
+                if (link.getAttribute('href').endsWith(`/${data.filename}`)) {
+                    link.parentElement.remove();
+                }
+            });
+        }
+    });
+
+    socket.on('peer_disconnected', () => {
+        window.showGlassModal({
+            title: "Disconnected", 
+            text: "Peer disconnected. Returning to scan.",
+            showCancel: false,
+            onYes: () => window.location.href = '/'
+        });
+    });
+
+    // --- Actions ---
+    disconnectBtn.addEventListener('click', () => {
+        downloadList.innerHTML = ''; 
+        socket.emit('disconnect_peer');
+        window.location.href = '/p2p';
+    });
+
+    // Define deleteFile locally to ensure it uses the correct Room ID
+    window.deleteFile = function(filename) {
+        window.showGlassModal({
+            title: "Delete File",
+            text: "Delete " + filename + "?",
+            yesText: "Delete",
+            onYes: () => doDelete(filename)
+        });
+    };
+    
+    function doDelete(filename) {
+        fetch(`/delete/${currentRoom}/${filename}`, { method: 'DELETE' })
+            .then(res => res.json())
+            .then(data => {
+                if(data.error) window.showGlassModal({title:"Error", text: data.error});
+            });
+    }
+</script>
+
+</body>
+</html>

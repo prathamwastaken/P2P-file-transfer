@@ -1,0 +1,40 @@
+Here is a comprehensive "Project Blueprint" that summarizes our entire discussion. You can copy this into a `.txt` file and feed it to your Gemini CLI to give it full context for coding.
+
+---
+
+### **Project Blueprint: Web-Based P2P Local File Transfer**
+
+**1. Project Goal**
+Build a browser-based, no-install file transfer application for local networks. The app uses a signaling server to connect devices, then transfers files directly via WebRTC Data Channels.
+
+**2. Core Tech Stack**
+
+* **Signaling:** Node.js with Socket.io (to exchange connection metadata).
+* **P2P Protocol:** WebRTC (using the `simple-peer` library for easier implementation).
+* **Frontend:** Vanilla JavaScript (File API, Blobs, and ArrayBuffers).
+* **Networking:** STUN servers (for NAT traversal) and HTTPS (via localtunnel for testing).
+
+**3. Key Features & Logic**
+
+* **Room Logic:** Devices are grouped into "rooms" based on their Public IP address so users on the same Wi-Fi find each other automatically.
+* **File Chunking:** Files are sliced into **16KB or 64KB chunks** using the `File.slice()` and `FileReader` APIs.
+* **Sequencing:** Each chunk is wrapped in a JSON header (e.g., `{ "index": 1, "total": 100, "data": ... }`) to allow for out-of-order delivery handling and potential "resume" logic.
+* **Backpressure (Flow Control):** The sender monitors `dataChannel.bufferedAmount`. If it exceeds a threshold (e.g., 64KB), the sender pauses until the `onbufferedamountlow` event fires to prevent memory crashes.
+* **Reassembly:** The receiver collects chunks into an array (or IndexedDB for large files). Once the final chunk arrives, it creates a `Blob` and triggers a download link via `URL.createObjectURL`.
+
+**4. Development Requirements**
+
+* **Prerequisites:** Node.js and npm installed.
+* **Dependencies:** `express`, `socket.io`, `simple-peer`.
+* **Environment:** Must run over **HTTPS** for WebRTC to function on mobile browsers (use `localtunnel` for local dev).
+
+**5. Implementation Phases**
+
+1. **Phase 1:** Setup Express server and Socket.io signaling.
+2. **Phase 2:** Establish a P2P connection between two tabs.
+3. **Phase 3:** Implement the file-to-chunk slicer and sender.
+4. **Phase 4:** Build the receiver's assembly and download logic.
+
+---
+
+**Would you like me to generate the actual code for the `server.js` and `index.html` files now that you have your plan ready?**

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Glass Hub</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.4/socket.io.js"></script>
+</head>
+<body>
+
+<div class="container">
+    <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 40px;">
+        <div style="text-align: left;">
+            <h1 style="margin-bottom: 5px;">Glass Hub</h1>
+            <p style="opacity: 0.7; margin: 0;">Select a Tool</p>
+        </div>
+        <div style="text-align: right;">
+            <a href="/admin" id="admin-btn" style="display: none; font-size: 0.8rem; margin-right: 15px; color: #ff5252; text-decoration: none; border: 1px solid rgba(255, 82, 82, 0.3); padding: 5px 10px; border-radius: 8px;">Admin Dashboard</a>
+            <span style="font-size: 0.8rem; opacity: 0.6;">Welcome,</span>
+            <div id="user-identity" style="font-size: 1.2rem; font-weight: bold; color: #00c6ff; cursor: pointer; border-bottom: 1px dashed rgba(255,255,255,0.3);" title="Click to rename">...</div>
+        </div>
+    </div>
+
+    <div class="hub-split">
+        <!-- LEFT: Quick Connect QR (Host Only) -->
+        <div class="qr-sidebar" id="qr-section">
+            <div style="font-size: 0.9rem; margin-bottom: 15px; opacity: 0.8; font-weight: 600;">MOBILE CONNECT</div>
+            <div id="qrcode" style="padding: 10px; background: white; border-radius: 10px; display: inline-block;"></div>
+            <div style="margin-top: 20px; font-size: 0.8rem; opacity: 0.6;">
+                Scan to open app<br>on your phone
+            </div>
+            <div style="margin-top: 10px; font-family: monospace; font-size: 0.9rem; color: #00c6ff;">
+                <%= server_ip %>:5001
+            </div>
+        </div>
+
+        <!-- RIGHT: Tools Grid -->
+        <div class="tools-main">
+            <div class="hub-grid">
+                <!-- P2P Module -->
+                <a href="/p2p" class="hub-card">
+                    <div class="card-icon">🚀</div>
+                    <div class="card-title">Direct P2P</div>
+                    <div class="card-desc">High-speed 1:1 file transfer</div>
+                </a>
+
+                <!-- Clipboard Module -->
+                <a href="/clipboard" class="hub-card">
+                    <div class="card-icon">📋</div>
+                    <div class="card-title">Clipboard</div>
+                    <div class="card-desc">Sync text instantly</div>
+                </a>
+
+                <!-- Public Share Module -->
+                <a href="/public" class="hub-card">
+                    <div class="card-icon">📡</div>
+                    <div class="card-title">Public Share</div>
+                    <div class="card-desc">Broadcast files to network</div>
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Server Info Footer -->
+    <div style="margin-top: 50px; opacity: 0.5; font-size: 0.8rem;">
+        Server running at: <span style="font-family: monospace;"><%= server_ip %>:5001</span>
+    </div>
+</div>
+
+<script src="/static/script.js"></script>
+<script>
+    const socket = io();
+
+    // QR Generation Logic
+    const serverIp = "<%= server_ip %>";
+    const port = window.location.port || "5001";
+    const protocol = window.location.protocol;
+    const networkUrl = `${protocol}//${serverIp}:${port}`;
+
+    // Only show QR if we are on Desktop (heuristic: localhost access usually implies host)
+    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+        document.getElementById('admin-btn').style.display = 'inline-block';
+    }
+    
+    new QRCode(document.getElementById("qrcode"), {
+        text: networkUrl,
+        width: 140,
+        height: 140,
+        colorDark : "#000000",
+        colorLight : "#ffffff",
+        correctLevel : QRCode.CorrectLevel.H
+    });
+    
+    // --- Identity Logic ---
+    const identityEl = document.getElementById('user-identity');
+    
+    function generateName() {
+        const adjs = ["Neon", "Cyber", "Swift", "Silent", "Glass", "Iron", "Solar", "Lunar"];
+        const nouns = ["Panda", "Eagle", "Ghost", "Fox", "Wolf", "Tiger", "Orbit", "Ray"];
+        const adj = adjs[Math.floor(Math.random() * adjs.length)];
+        const noun = nouns[Math.floor(Math.random() * nouns.length)];
+        const num = Math.floor(Math.random() * 99) + 1;
+        return `${adj}${noun}#${num}`;
+    }
+
+    // Load or Init
+    let currentName = localStorage.getItem('glass_username');
+    if (!currentName) {
+        currentName = generateName();
+        localStorage.setItem('glass_username', currentName);
+    }
+    identityEl.textContent = currentName;
+
+    // Report Activity
+    socket.emit('update_activity', { activity: 'Hub Menu', username: currentName });
+
+    // Rename
+    identityEl.onclick = () => {
+        window.showGlassModal({
+            title: "Change Identity",
+            text: "Enter your new display name:",
+            isPrompt: true,
+            value: currentName,
+            yesText: "Save",
+            onYes: (newName) => {
+                if (newName && newName.trim()) {
+                    currentName = newName.trim();
+                    localStorage.setItem('glass_username', currentName);
+                    identityEl.textContent = currentName;
+                    // Send update immediately
+                    socket.emit('update_activity', { activity: 'Hub Menu', username: currentName });
+                }
+            }
+        });
+    };
+</script>
+
+</body>
+</html>
