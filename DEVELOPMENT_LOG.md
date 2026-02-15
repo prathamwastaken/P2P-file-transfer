@@ -1,76 +1,48 @@
 # Development Log - February 14, 2026
-## Project: Glass P2P & Share Suite (Stabilization & Cleanup)
+## Project: Glass P2P & Share Suite (Finalization & High-Flow Optimization)
 
-Today we focused on fixing the core WebRTC transfer logic and finalizing the structural split between the Web and Local applications.
+Today we pushed the WebRTC engine to its absolute limit, achieving professional-grade speeds while solving long-standing data integrity issues.
 
-### 🚀 Major Accomplishments
+### 🚀 Major Accomplishments (Late Night Update)
 
-#### 1. WebRTC Transfer Stabilization (WEB APP)
-- **Implemented Backpressure:** Resolved the "stalling" issue where large files (e.g., 42MB) would freeze mid-transfer. The sender now correctly waits for the receiver's buffer to clear using the `bufferedamountlow` event.
-- **Receiver Speedometer:** Integrated a real-time "Incoming: [Speed]" indicator on the receiver's screen, ensuring performance visibility on both ends.
-- **Optimized Chunking:** Refined data chunking to 64KB, balancing throughput and SCTP buffer stability.
+#### 1. "High-Flow" Transfer Engine Implementation
+- **Ancient Logic Restoration:** Re-implemented the high-performance backpressure system from earlier prototypes. 
+    - **Chunk Size:** Increased to `256KB` for maximum throughput.
+    - **Watermark System:** Implemented an 8MB "High Water Mark" ceiling and 1MB "Low Water Mark" floor.
+    - **1ms Pulse Polling:** Replaced event-based triggers with a high-frequency polling loop during pauses, ensuring the browser yields to the UI thread every millisecond. This fixed the "Mobile Crash" and "Tab Hang" issues for files up to 200MB+.
+- **LAN Saturation:** Confirmed speeds of 5-15MB/s on local networks, matching the "Ancient Scripts" performance.
 
-#### 2. Structural Cleanup & Professionalization
-- **Total Separation:** Reorganized the workspace into two distinct, standalone folders:
-    - **`P2P`:** The high-performance local engine (Node.js). Optimized for LAN saturation (900Mbps+).
-    - **`WEB APP`:** The public-facing WebRTC portal. Includes the portal landing page and app download distribution.
-- **Focused Hub:** Stripped all "Web" and "Download" links from the local `P2P` hub to ensure a premium, focused "Pro tool" experience.
-- **Admin Prominence:** Enhanced the Admin Panel visibility for host users on the local dashboard.
+#### 2. Data Integrity & Strict Protocol
+- **Zero-Loss Binary Path:** Resolved the issue where files would shrink (e.g., 771KB -> 753KB). 
+- **Strict Separation:** Signals (JSON) are now strictly identified by string type or small packet size (<2KB). Actual file data chunks skip all text-decoding and JSON-parsing logic, ensuring byte-for-byte perfection.
 
-#### 3. Advanced Network Logic (P2P)
-- **Robust IP Detection:** Upgraded the server logic to automatically filter out virtual adapters (VMware, WSL, VirtualBox). The app now accurately identifies and uses the physical LAN IP for QR generation and connections.
-- **Room Isolation Verification:** Confirmed that private P2P sessions are strictly isolated into dedicated folders, preventing accidental file leaks between different rooms.
+#### 3. Smart Batch Zipping
+- **Optional fflate Integration:** Added a "Zip Batch" checkbox to the UI.
+- **Asynchronous Compression:** Implemented non-blocking zipping using `fflate`. The UI now remains responsive with a "Compressing files..." status indicator.
+- **Universal Cancel:** The Cancel button now instantly aborts both the zipping process and the active transfer, clearing all memory and resetting the UI state.
 
----
-**Status:** The suite is now stable, organized, and ready for deployment. The WebRTC version handles large files smoothly, and the Local version is perfectly tuned for high-speed LAN use.
-
----
-
-## ≡ƒôô Technical Incident Log & Lessons Learned (Feb 14, 2026)
-
-### ≡ƒÜ¿ Major Issues Encountered:
-1.  **Signal-Data Collision (The "100MB Crash"):**
-    *   *Problem:* The receiver was trying to "guess" if a packet was a control message by decoding the first few bytes as text. In large binary files (Videos/ZIPs), random data often matched the JSON start character `{`, causing the receiver to "eat" data or crash the connection.
-    *   *Solution:* Strict protocol separation. Control signals must be sent as Strings, and data as ArrayBuffers. Receiver must check `typeof data` before any processing.
-
-2.  **Main-Thread Deadlock:**
-    *   *Problem:* Processing 100MB+ files in a tight loop without yielding (`setTimeout`) blocked the browser's UI and network heartbeat. This caused the SCTP channel to "snap" with an `OperationError`.
-    *   *Lesson:* Mandatory yielding (e.g., `setTimeout(sendNext, 0)`) every 1-5MB is required to keep the browser responsive.
-
-3.  **The "Folder Picker" UI Trap:**
-    *   *Problem:* Enabling `webkitdirectory` on the file input forces Android to use the "System File Manager" instead of the "Media/Gallery" picker, breaking the user experience for simple photo sharing.
-    *   *Solution:* Use separate buttons for "Browse Files" (Normal) and "Browse Folder" (Dir Mode).
-
-### ≡ƒÆÄ Current "Golden State" (Verified Stable):
-*   **Engine:** Recursive `sendNext` method (Event-driven).
-*   **Chunk Size:** `16KB` (The absolute safest for cross-platform SCTP stability).
-*   **Sync Logic:** Strict ACK Handshake. Sender *must* wait for `file-ack` signal from the receiver before starting the next file in a batch.
-*   **UI:** Liquid Glass theme with Custom Modals and sequential progress tracking.
-
-### ≡ƒôü Pending Features (Proceed with Caution):
-- **Folder Zipping:** Attempted with `JSZip` but caused sync issues. Needs a more robust "Binary Stream" approach.
-- **Leave Room:** Needs careful peer destruction to avoid "Ghost Room" states on the server.
-- **Speed Optimization:** Currently stable at ~1-2MB/s. 64KB+ chunks increase speed but risk Abort errors on mobile.
+#### 4. Historical Archiving
+- **Legacy Preservation:** Successfully extracted and archived historical project states into the `previus builds` folder for architectural reference.
 
 ---
-**Final Verified Commit:** `472389a` (feat: stabilize transfer logic and enhance batch support)
+**Final Project Status:** **COMPLETE (WebRTC Phase)**. The suite now features a high-speed, stable, and integrity-verified P2P transfer system with batch support and optional compression.
 
-### 💎 New Feature Additions (Feb 14, 2026 - Evening Update)
+---
 
-#### 1. Multi-File Batch Transfer (WEB APP)
-- **Sequential Queue:** Implemented a `fileQueue` that processes multiple files one-by-one.
-- **Promise-Based Engine:** Refactored `sendFile` to be asynchronous, ensuring the system waits for one file to finish (or be cancelled) before moving to the next.
-- **Queue Progress UI:** Added batch tracking text (e.g., "Sending: file.zip (2 remaining in batch)").
+## 🛠 Technical Incident Log (Final Session)
 
-#### 2. Liquid Glass UI Suite
-- **Custom Modals:** Replaced standard browser `alert()` and `confirm()` with themed glassmorphism modals.
-- **Immediate Cancellation:** Clicking "Stop Batch" now instantly purges the file queue and resets the UI state on both ends.
+### 🚨 Major Issues Resolved:
+1.  **The "Silent Shrinkage" Bug:**
+    *   *Problem:* TextDecoder was mangling binary data that looked like UTF-8, causing slight data loss in received files.
+    *   *Solution:* Implemented strict `typeof data === 'string'` check for signals. Large binary chunks are never decoded.
 
-#### 3. WebRTC Performance Optimization (Verified Stable)
-- **Chunk Size:** Increased to `128KB` (from 32KB/64KB) for high-bandwidth LAN saturation.
-- **BufferedAmountLowThreshold:** Increased to `1MB` (from 64KB/128KB) to prevent pipeline stalling on high-speed connections.
-- **Backpressure Buffer Depth:** `2MB` - Allows significant data in flight while maintaining browser responsiveness.
-- **Throttled UI Updates:** DOM updates (speed/progress) now occur every `200ms` instead of every chunk, significantly reducing main-thread overhead.
-- **Optimized Receiver:** Strictly separates JSON signals from Binary data using `typeof` checks, eliminating redundant `TextDecoder` and `JSON.parse` operations on file data.
+2.  **Zipping UI Freeze:**
+    *   *Problem:* `zipSync` blocked the main thread, making the app look like it crashed during large zips.
+    *   *Solution:* Migrated to `fflate.zip` (async) with manual `await` and `setTimeout(0)` yielding between file reads.
 
-**Next Steps:** Implement Folder Zipping for P2P and explore Private 1:1 Clipboard Sync.
+3.  **Sync Lag:**
+    *   *Problem:* The receiver UI stayed on "100%" long after the file was actually saved.
+    *   *Solution:* Removed all `setTimeout` delays from the reset logic. UI now clears/updates the microsecond the `file-end` signal is processed.
+
+---
+**Final Verified Commit:** `a95cfa5` (feat(webrtc): finished webRTC - high-flow engine and batch zipping)

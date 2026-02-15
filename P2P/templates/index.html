@@ -19,6 +19,7 @@
         <div style="font-size: 3rem; margin-bottom: 10px;">📂</div>
         <p>Drag & Drop files here or click to browse</p>
         <input type="file" id="file-input" multiple>
+        <input type="file" id="folder-input" webkitdirectory directory multiple style="display: none;">
         
         <ul id="file-list" style="text-align: left; margin-top: 20px;"></ul>
 
@@ -28,12 +29,22 @@
         <div id="upload-status" style="margin-top: 10px; font-size: 0.9rem; opacity: 0.8;"></div>
     </div>
 
-    <div style="display: flex; gap: 10px; justify-content: center;">
-        <button id="paste-btn" class="secondary" style="display: flex; align-items: center; gap: 5px;">
-            <span>📋</span> Paste
-        </button>
-        <button id="upload-btn" disabled>Start Upload</button>
-        <button id="cancel-btn" class="danger" style="display: none;">Cancel</button>
+    <div style="display: flex; flex-direction: column; gap: 15px; align-items: center;">
+        <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+            <button id="paste-btn" class="secondary" style="display: flex; align-items: center; gap: 5px;">
+                <span>📋</span> Paste
+            </button>
+            <button id="browse-folder-btn" class="secondary" style="display: flex; align-items: center; gap: 5px;">
+                <span>📁</span> Folder
+            </button>
+            <button id="upload-btn" disabled>Start Upload</button>
+            <button id="cancel-btn" class="danger" style="display: none;">Cancel</button>
+        </div>
+
+        <div style="display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 0.9rem; opacity: 0.8;">
+            <input type="checkbox" id="zip-batch-check" style="width: 16px; height: 16px; cursor: pointer;">
+            <label for="zip-batch-check" style="cursor: pointer;">Zip batch (best for folders/many small files)</label>
+        </div>
     </div>
 
     <!-- Incoming File Status -->
@@ -72,7 +83,7 @@
 </div>
 
 <!-- Custom Modal is now injected by script.js -->
-
+<script src="https://unpkg.com/fflate"></script>
 <script src="/static/script.js"></script>
 <script>
     const socket = io();

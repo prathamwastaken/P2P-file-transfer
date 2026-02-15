@@ -10,6 +10,10 @@ document.addEventListener("DOMContentLoaded", function () {
     let fileProgress = new Map();
 
     const fileInput = document.getElementById("file-input");
+    const folderInput = document.getElementById("folder-input");
+    const browseFolderBtn = document.getElementById("browse-folder-btn");
+    const zipBatchCheck = document.getElementById("zip-batch-check");
+    
     const uploadBtn = document.getElementById("upload-btn");
     const pasteBtn = document.getElementById("paste-btn");
     const cancelBtn = document.getElementById("cancel-btn");
@@ -18,8 +22,21 @@ document.addEventListener("DOMContentLoaded", function () {
     const progressContainer = document.getElementById("progress-container");
     const uploadStatus = document.getElementById("upload-status");
 
+    let isProcessing = false; // Flag for zipping/processing
+
     progressContainer.style.display = "none";
     cancelBtn.style.display = "none";
+
+    // Handle Folder Button
+    if (browseFolderBtn && folderInput) {
+        browseFolderBtn.addEventListener('click', () => {
+            if (isProcessing) return;
+            folderInput.click();
+        });
+        folderInput.addEventListener('change', () => {
+            if (folderInput.files.length > 0) handleFiles(folderInput.files);
+        });
+    }
 
     // Handle Paste Button
     if (pasteBtn) {
@@ -37,7 +54,7 @@ document.addEventListener("DOMContentLoaded", function () {
                         pastedFiles.push(new File([blob], `pasted_text_${Date.now()}.txt`, { type: 'text/plain' }));
                     }
                 }
-                if (pastedFiles.length > 0) handleFiles(pastedFiles);
+                if (pastedFiles.length > 0) await handleFiles(pastedFiles);
                 else window.showGlassModal({title: "Empty", text: "Clipboard is empty or format not supported."});
             } catch (err) {
                 // Fallback for HTTP/Mobile
@@ -88,19 +105,19 @@ document.addEventListener("DOMContentLoaded", function () {
 
         // Handle File Selection
         selectBtn.onclick = () => fileInput.click();
-        fileInput.onchange = () => {
+        fileInput.onchange = async () => {
             if (fileInput.files.length > 0) {
-                handleFiles(fileInput.files);
+                await handleFiles(fileInput.files);
                 modal.remove();
             }
         };
 
         // Handle Manual Text Entry / Failed Paste Events
-        doneBtn.onclick = () => {
+        doneBtn.onclick = async () => {
             const text = target.innerText.trim();
             if (text) {
                 const blob = new Blob([text], { type: "text/plain" });
-                handleFiles([new File([blob], `pasted_text_${Date.now()}.txt`, { type: "text/plain" })]);
+                await handleFiles([new File([blob], `pasted_text_${Date.now()}.txt`, { type: "text/plain" })]);
                 modal.remove();
             } else {
                 modal.remove(); // Just close if empty
@@ -108,7 +125,7 @@ document.addEventListener("DOMContentLoaded", function () {
         };
 
         // Handle Paste
-        target.addEventListener('paste', (e) => {
+        target.addEventListener('paste', async (e) => {
             // We allow the default for text so it appears in the box, but we intercept for files/images
             const items = e.clipboardData.items;
             const files = [];
@@ -124,7 +141,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
             if (hasFiles) {
                 e.preventDefault(); // Stop image binary from trying to render as text
-                handleFiles(files);
+                await handleFiles(files);
                 modal.remove();
             }
             // If it's just text, let it paste into the box, then user clicks "Done"
@@ -148,29 +165,88 @@ document.addEventListener("DOMContentLoaded", function () {
 
     dropArea.addEventListener("drop", (e) => handleFiles(e.dataTransfer.files));
     fileInput.addEventListener("change", () => handleFiles(fileInput.files));
-    dropArea.addEventListener("click", () => fileInput.click());
+    dropArea.addEventListener("click", () => {
+        if (isProcessing) return;
+        fileInput.click();
+    });
 
-    function handleFiles(files) {
-        for (let file of files) {
-            if (!selectedFiles.some(f => f.name === file.name)) {
-                selectedFiles.push(file);
-                fileProgress.set(file.name, 0);
-                let li = document.createElement("li");
-                li.className = "file-item";
-                li.style.marginBottom = "5px";
-                li.innerHTML = `
-                    <span style="flex-grow:1; text-align:left;">${file.name}</span>
-                    <button class="remove-btn danger" style="padding: 2px 8px; width: auto; font-size: 12px; margin-top:0;">X</button>
-                `;
-                fileList.appendChild(li);
+    async function handleFiles(files) {
+        if (isProcessing) return;
+        
+        const zipEnabled = zipBatchCheck && zipBatchCheck.checked;
+        
+        if (zipEnabled && files.length > 0) {
+            isProcessing = true;
+            uploadStatus.innerHTML = `📦 Zipping ${files.length} items...`;
+            progressContainer.style.display = "block";
+            progressBar.style.width = "0%";
+            
+            try {
+                const zipData = {};
+                for (let i = 0; i < files.length; i++) {
+                    const file = files[i];
+                    // Update progress during zipping (simulated)
+                    const percent = Math.round((i / files.length) * 100);
+                    progressBar.style.width = percent + "%";
+                    
+                    const buffer = await file.arrayBuffer();
+                    // Store with relative path if available (webkitRelativePath)
+                    const path = file.webkitRelativePath || file.name;
+                    zipData[path] = new Uint8Array(buffer);
+                    
+                    // Yield to UI
+                    await new Promise(r => setTimeout(r, 0));
+                }
 
-                li.querySelector(".remove-btn").addEventListener("click", (e) => {
-                    e.stopPropagation(); // Prevent triggering the file input click
-                    removeFile(file, li);
-                });
+                if (typeof fflate !== 'undefined') {
+                    const zipped = await new Promise((resolve, reject) => {
+                        fflate.zip(zipData, (err, data) => {
+                            if (err) reject(err);
+                            else resolve(data);
+                        });
+                    });
+                    
+                    const zipFile = new File([zipped], `batch_${Date.now()}.zip`, { type: 'application/zip' });
+                    addFileToQueue(zipFile);
+                } else {
+                    throw new Error("Zipping library not loaded");
+                }
+            } catch (err) {
+                console.error("Zip Error:", err);
+                window.showGlassModal({title: "Zip Error", text: err.message});
+                // Fallback: Add files individually
+                for (let file of files) addFileToQueue(file);
+            } finally {
+                isProcessing = false;
+                uploadStatus.innerHTML = "";
+                resetProgress();
+            }
+        } else {
+            for (let file of files) {
+                addFileToQueue(file);
             }
         }
         toggleUploadButton();
+    }
+
+    function addFileToQueue(file) {
+        if (!selectedFiles.some(f => f.name === file.name)) {
+            selectedFiles.push(file);
+            fileProgress.set(file.name, 0);
+            let li = document.createElement("li");
+            li.className = "file-item";
+            li.style.marginBottom = "5px";
+            li.innerHTML = `
+                <span style="flex-grow:1; text-align:left;">${file.name}</span>
+                <button class="remove-btn danger" style="padding: 2px 8px; width: auto; font-size: 12px; margin-top:0;">X</button>
+            `;
+            fileList.appendChild(li);
+
+            li.querySelector(".remove-btn").addEventListener("click", (e) => {
+                e.stopPropagation(); 
+                removeFile(file, li);
+            });
+        }
     }
 
     function removeFile(file, listItem) {

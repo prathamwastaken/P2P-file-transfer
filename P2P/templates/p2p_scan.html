@@ -86,6 +86,17 @@
     });
 
     function requestList() {
+        console.log("Refreshing device list...");
+        const refreshBtn = document.querySelector('#manual-connect button');
+        if (refreshBtn) {
+            const originalText = refreshBtn.textContent;
+            refreshBtn.textContent = "Refreshed!";
+            refreshBtn.disabled = true;
+            setTimeout(() => {
+                refreshBtn.textContent = originalText;
+                refreshBtn.disabled = false;
+            }, 1000);
+        }
         socket.emit('request_device_list');
     }
 

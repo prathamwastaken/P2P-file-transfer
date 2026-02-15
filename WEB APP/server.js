@@ -39,7 +39,13 @@ app.get('/', (req, res) => {
 });
 
 app.get('/web', (req, res) => {
-    res.render('webrtc', { server_ip: PRIMARY_IP });
+    // Detect the current host (e.g. localhost:3000 or my-app.onrender.com)
+    // This ensures QR codes work automatically in the cloud.
+    const host = req.get('host');
+    const isLocal = host.includes('localhost') || host.includes('127.0.0.1');
+    const displayHost = isLocal ? PRIMARY_IP : host;
+    
+    res.render('webrtc', { server_ip: displayHost });
 });
 
 app.get('/download', (req, res) => {

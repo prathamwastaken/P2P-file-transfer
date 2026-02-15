@@ -212,6 +212,29 @@ io.on('connection', (socket) => {
         io.emit('update_device_list', getClientList());
     });
 
+    socket.on('disconnect_peer', () => {
+        const client = connectedClients[socket.id];
+        if (client && client.room) {
+            const roomId = client.room;
+            socket.to(roomId).emit('session_ended');
+            
+            // Set both back to available
+            Object.keys(connectedClients).forEach(sid => {
+                if (connectedClients[sid].room === roomId) {
+                    connectedClients[sid].status = "available";
+                    connectedClients[sid].room = null;
+                }
+            });
+            
+            socket.leave(roomId);
+            io.emit('update_device_list', getClientList());
+        }
+    });
+
+    socket.on('request_device_list', () => {
+        socket.emit('update_device_list', getClientList());
+    });
+
     socket.on('request_connection', (data) => {
         if (connectedClients[data.target_sid]) {
             io.to(data.target_sid).emit('connection_requested', { requester_ip: connectedClients[socket.id].ip, requester_sid: socket.id });
