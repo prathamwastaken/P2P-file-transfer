@@ -49,7 +49,7 @@ app.get('/web', (req, res) => {
 });
 
 app.get('/download', (req, res) => {
-    const exePath = path.join(__dirname, 'downloads', 'glass-p2p.exe');
+    const exePath = path.join(__dirname, 'downloads', 'Glass-P2P.exe');
     if (fs.existsSync(exePath)) {
         res.download(exePath);
     } else {
